@@ -1,17 +1,40 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: [
-    "./exam_token/templates/**/*.html",
     "./templates/**/*.html",
     "./**/templates/**/*.html",
-    "./exam_token/static/**/*.js",
+    "./**/static/**/*.js",
+    "./**/*.py",
   ],
-  theme: {
-    extend: {
-      boxShadow: {
-        soft: "0 10px 30px rgba(15, 23, 42, 0.08)",
-      },
+
+  safelist: [
+    // Toàn bộ màu nền, màu chữ và màu viền thông dụng
+    {
+      pattern:
+        /^(bg|text|border)-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(50|100|200|300|400|500|600|700|800|900|950)$/,
+      variants: [
+        "hover",
+        "focus",
+        "active",
+        "disabled",
+      ],
     },
+
+    // Một số class nền/chữ không có cấp độ màu
+    "bg-white",
+    "bg-black",
+    "bg-transparent",
+    "text-white",
+    "text-black",
+    "text-transparent",
+    "border-white",
+    "border-black",
+    "border-transparent",
+  ],
+
+  theme: {
+    extend: {},
   },
+
   plugins: [],
 };

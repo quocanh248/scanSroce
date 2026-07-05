@@ -1,104 +1,443 @@
 {% extends "exam_token/base.html" %}
 {% load static %}
+
 {% block title %}{{ role_title }}{% endblock %}
+
 {% block content %}
 <div class="mx-auto max-w-5xl space-y-5">
   <div class="rounded-2xl bg-white p-5 shadow-soft">
-    <h1 class="text-2xl font-black text-slate-900">{{ role_title }}</h1>
-    <p class="mt-1 text-sm text-slate-500">Quét QR bài thi để nhập điểm. Một thí sinh có nhiều tờ vẫn chỉ tính là một bài chấm.</p>
+    <div class="flex flex-col justify-between gap-4 md:flex-row md:items-start">
+      <div>
+        <h1 class="text-2xl font-black text-slate-900">{{ role_title }}</h1>
+        <p class="mt-1 text-sm text-slate-500">
+          Quét QR bài thi để xác định lớp, môn và cấu hình ca chấm. Một thí sinh có nhiều tờ vẫn chỉ tính là một bài chấm.
+        </p>
+      </div>
+
+      {% if current_config %}
+        <button
+          type="button"
+          id="openEndScoringSession"
+          class="rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white hover:bg-red-800"
+        >
+          Kết thúc phiên chấm
+        </button>
+      {% endif %}
+    </div>
+
+    {% if current_config %}
+      <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+        <div class="rounded-xl border border-blue-200 bg-blue-50 p-4">
+          <div class="text-xs font-bold uppercase tracking-wide text-blue-700">Vai trò</div>
+          <div class="mt-1 text-lg font-black text-blue-950">GK{{ current_config.lan_cham }}</div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div class="text-xs font-bold uppercase tracking-wide text-slate-500">Cán bộ chấm</div>
+          <div class="mt-1 font-black text-slate-900">{{ current_config.ten_can_bo_cham }}</div>
+        </div>
+
+        <div class="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+          <div class="text-xs font-bold uppercase tracking-wide text-indigo-700">Lớp đang chấm</div>
+          <div class="mt-1 font-black text-indigo-950">{{ current_config.phien_thi.lop.ten_lop }}</div>
+        </div>
+
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+          <div class="text-xs font-bold uppercase tracking-wide text-emerald-700">Môn đang chấm</div>
+          <div class="mt-1 font-black text-emerald-950">{{ current_config.phien_thi.mon.ten_mon }}</div>
+        </div>
+      </div>
+
+      <div class="mt-3 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+        <b>Tiến độ:</b>
+        GK1 {{ scored_gk1|default:0 }}/{{ required|default:0 }} ·
+        GK2 {{ scored_gk2|default:0 }}/{{ required|default:0 }} ·
+        {{ current_config.so_cau }} câu
+      </div>
+    {% endif %}
   </div>
 
   {% if need_confirm_switch %}
-  <div class="rounded-2xl border border-amber-200 bg-amber-50 p-5">
-    <h2 class="text-xl font-black text-amber-800">Bạn đang chuyển sang lớp/môn khác</h2>
-    <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-      <div class="rounded-xl bg-white p-4"><div class="text-sm text-slate-500">Đang chấm</div><div class="font-bold">{{ old_pt.lop.ten_lop|default:"-" }} · {{ old_pt.mon.ten_mon|default:"-" }}</div></div>
-      <div class="rounded-xl bg-white p-4"><div class="text-sm text-slate-500">QR vừa quét</div><div class="font-bold">{{ new_pt.lop.ten_lop }} · {{ new_pt.mon.ten_mon }}</div></div>
+    <div class="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+      <h2 class="text-xl font-black text-amber-900">Bạn đang chuyển sang lớp hoặc môn khác</h2>
+      <p class="mt-1 text-sm text-amber-800">
+        Khi xác nhận, ca chấm hiện tại sẽ được kết thúc nhưng các phiếu đã lưu vẫn được giữ nguyên.
+      </p>
+
+      <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div class="rounded-xl bg-white p-4">
+          <div class="text-sm text-slate-500">Đang chấm</div>
+          <div class="font-bold">{{ old_pt.lop.ten_lop|default:"-" }} · {{ old_pt.mon.ten_mon|default:"-" }}</div>
+        </div>
+        <div class="rounded-xl bg-white p-4">
+          <div class="text-sm text-slate-500">QR vừa quét</div>
+          <div class="font-bold">{{ new_pt.lop.ten_lop|default:"-" }} · {{ new_pt.mon.ten_mon|default:"-" }}</div>
+        </div>
+      </div>
+
+      <div class="mt-4 flex flex-wrap gap-3">
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="confirm_switch">
+          <input type="hidden" name="qr_link" value="{{ qr_link }}">
+          <button class="rounded-xl bg-blue-700 px-4 py-2 font-bold text-white hover:bg-blue-800">
+            Kết thúc ca cũ và chuyển
+          </button>
+        </form>
+
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="cancel_switch">
+          <button class="rounded-xl border bg-white px-4 py-2 font-bold text-slate-700 hover:bg-slate-50">
+            Hủy
+          </button>
+        </form>
+      </div>
     </div>
-    <div class="mt-4 flex gap-3">
-      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="confirm_switch"><input type="hidden" name="qr_link" value="{{ qr_link }}"><input type="hidden" name="mode" value="{{ mode }}"><button class="rounded-xl bg-blue-700 px-4 py-2 font-bold text-white">Đồng ý chuyển lớp/môn</button></form>
-      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel_switch"><button class="rounded-xl border px-4 py-2 font-bold text-slate-700">Hủy</button></form>
+  {% endif %}
+
+  {% if all_scoring_completed %}
+    <div class="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+      <h2 class="text-xl font-black text-emerald-900">Phiên thi đã hoàn thành hai lượt chấm</h2>
+      <p class="mt-2 text-sm text-emerald-800">
+        GK1 đã chấm {{ scored_gk1 }}/{{ required }} bài và GK2 đã chấm {{ scored_gk2 }}/{{ required }} bài.
+      </p>
+      <div class="mt-4 flex flex-wrap gap-3">
+        <a
+          href="{% url 'cham_diem_tong_hop_man_hinh' %}?phien_thi={{ pt.id }}"
+          class="rounded-xl bg-emerald-700 px-4 py-2 font-bold text-white hover:bg-emerald-800"
+        >
+          Xem điểm tổng hợp
+        </a>
+        <a
+          href="{% url 'cham_diem_doi_chieu_phien' phien_thi_id=pt.id %}"
+          class="rounded-xl border border-emerald-300 bg-white px-4 py-2 font-bold text-emerald-800"
+        >
+          Đối chiếu điểm
+        </a>
+      </div>
     </div>
-  </div>
   {% endif %}
 
   {% if pending_config %}
-  <div class="rounded-2xl bg-white p-5 shadow-soft">
-    <h2 class="text-xl font-black text-slate-900">Cấu hình phiên chấm</h2>
-    <div class="mt-3 rounded-xl bg-slate-50 p-4 text-sm"><div><b>Lớp:</b> {{ pt.lop.ten_lop }}</div><div><b>Môn:</b> {{ pt.mon.ten_mon }}</div></div>
-    <form method="post" class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-      {% csrf_token %}<input type="hidden" name="action" value="save_config_then_scan"><input type="hidden" name="qr_link" value="{{ qr_link }}"><input type="hidden" name="mode" value="{{ mode }}">
-      <div class="md:col-span-2"><label class="mb-1 block text-sm font-semibold">Tên cán bộ chấm thi</label><input name="ten_can_bo_cham" required class="w-full rounded-xl border px-3 py-2" autocomplete="off"></div>
-      <div><label class="mb-1 block text-sm font-semibold">Số câu hỏi</label>{% if fixed_so_cau %}<input type="hidden" name="so_cau" value="{{ fixed_so_cau }}"><div class="rounded-xl border bg-slate-100 px-3 py-2 font-bold">{{ fixed_so_cau }} câu</div><p class="mt-1 text-xs text-slate-500">CBCT 2 dùng số câu đã cấu hình ở CBCT 1.</p>{% else %}<select name="so_cau" class="w-full rounded-xl border px-3 py-2"><option value="2">2 câu</option><option value="3">3 câu</option><option value="4">4 câu</option></select>{% endif %}</div>
-      <div class="md:col-span-3"><button class="rounded-xl bg-blue-700 px-5 py-2 font-bold text-white">Lưu cấu hình và chấm bài này</button></div>
-    </form>
-  </div>
+    <div class="rounded-2xl bg-white p-5 shadow-soft">
+      <h2 class="text-xl font-black text-slate-900">Cấu hình phiên chấm</h2>
+
+      <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
+        <div class="rounded-xl bg-slate-50 p-4 md:col-span-2">
+          <div><b>Lớp:</b> {{ pt.lop.ten_lop }}</div>
+          <div class="mt-1"><b>Môn:</b> {{ pt.mon.ten_mon }}</div>
+        </div>
+        <div class="rounded-xl bg-blue-50 p-4">
+          <div class="text-xs font-bold uppercase text-blue-700">GK1</div>
+          <div class="mt-1 text-lg font-black text-blue-900">{{ scored_gk1 }}/{{ required }}</div>
+        </div>
+        <div class="rounded-xl bg-emerald-50 p-4">
+          <div class="text-xs font-bold uppercase text-emerald-700">GK2</div>
+          <div class="mt-1 text-lg font-black text-emerald-900">{{ scored_gk2 }}/{{ required }}</div>
+        </div>
+      </div>
+
+      {% if has_available_role %}
+      <form method="post" class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_config_then_scan">
+        <input type="hidden" name="qr_link" value="{{ qr_link }}">
+
+        <div class="md:col-span-2">
+          <label class="mb-1 block text-sm font-semibold">Tên cán bộ chấm thi</label>
+          <input
+            name="ten_can_bo_cham"
+            value="{{ submitted_ten_can_bo|default:'' }}"
+            required
+            autofocus
+            autocomplete="off"
+            class="w-full rounded-xl border px-3 py-2"
+          >
+        </div>
+
+        <div>
+          <label class="mb-1 block text-sm font-semibold">Vai trò chấm</label>
+          <select name="lan_cham" class="w-full rounded-xl border px-3 py-2">
+            {% if allow_lan1 %}
+              <option value="1" {% if selected_lan_cham == 1 %}selected{% endif %}>
+                GK1{% if default_lan_cham == 1 %} - mặc định{% endif %}
+              </option>
+            {% endif %}
+            {% if allow_lan2 %}
+              <option value="2" {% if selected_lan_cham == 2 %}selected{% endif %}>
+                GK2{% if default_lan_cham == 2 %} - mặc định{% endif %}
+              </option>
+            {% endif %}
+          </select>
+          {% if not gk1_full %}
+            <p class="mt-1 text-xs text-slate-500">GK2 chỉ được chọn sau khi GK1 chấm đủ toàn bộ bài đã thu.</p>
+          {% endif %}
+        </div>
+
+        <div>
+          <label class="mb-1 block text-sm font-semibold">Số câu hỏi</label>
+          {% if fixed_so_cau %}
+            <input type="hidden" name="so_cau" value="{{ fixed_so_cau }}">
+            <div class="rounded-xl border bg-slate-100 px-3 py-2 font-bold">{{ fixed_so_cau }} câu</div>
+            <p class="mt-1 text-xs text-slate-500">Số câu đã được cố định từ ca chấm đầu tiên.</p>
+          {% else %}
+            <select name="so_cau" class="w-full rounded-xl border px-3 py-2">
+              <option value="2">2 câu</option>
+              <option value="3">3 câu</option>
+              <option value="4">4 câu</option>
+            </select>
+          {% endif %}
+        </div>
+
+        <div class="flex items-end md:col-span-2">
+          <button class="rounded-xl bg-blue-700 px-5 py-2 font-bold text-white hover:bg-blue-800">
+            Bắt đầu phiên chấm và chấm bài này
+          </button>
+        </div>
+      </form>
+      {% else %}
+        <div class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900">
+          {% if blocking_active_config %}
+            Đang có ca chấm GK{{ blocking_active_config.lan_cham }} hoạt động của
+            {{ blocking_active_config.ten_can_bo_cham }}. Cán bộ đó cần bấm
+            “Kết thúc phiên chấm” trước khi bàn giao cho cán bộ khác.
+          {% else %}
+            Tài khoản hiện tại chưa có vai trò phù hợp với lượt chấm đang chờ.
+            GK2 chỉ bắt đầu khi GK1 đã chấm đủ; tài khoản GK1 không thể tạo ca GK2 và ngược lại.
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
   {% endif %}
 
   {% if scoring %}
-  <div class="rounded-2xl bg-white p-5 shadow-soft">
-    <div class="flex flex-col justify-between gap-3 md:flex-row">
-      <div><h2 class="text-xl font-black text-slate-900">Phiếu chấm</h2><p class="text-sm text-slate-500">{{ pt.lop.ten_lop }} · {{ pt.mon.ten_mon }} · Cán bộ chấm: <b>{{ config.ten_can_bo_cham }}</b></p></div>
-      <a href="{% url 'cham_diem_tong_hop_can_bo' lan_cham pt.id %}" class="rounded-xl border px-4 py-2 text-sm font-bold text-slate-700">Xem phiếu tổng hợp</a>
-    </div>
-    {% if mode == "edit" %}<div class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">Chế độ sửa điểm. Phiếu đã khóa chỉ admin Phòng Khảo thí được sửa.</div>{% endif %}
-    <form method="post" class="mt-5 space-y-3" data-score-form>
-      {% csrf_token %}<input type="hidden" name="action" value="submit_score"><input type="hidden" name="qr_link" value="{{ qr_link }}"><input type="hidden" name="mode" value="{{ mode }}">
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-{{ config.so_cau }}">
-        {% for row in score_rows %}
-        <div class="rounded-xl border p-4">
-          <label class="mb-2 block font-bold">Câu {{ row.cau_so }}</label>
-          <div class="flex items-center gap-3">
-            <input
-              name="diem_{{ row.cau_so }}"
-              value="{{ row.diem }}"
-              class="score-input w-full rounded-xl border px-3 py-2 text-center text-xl font-black"
-              autocomplete="off"
-              inputmode="decimal"
-              placeholder="Điểm"
-            >
-            <div class="min-w-[74px] rounded-xl bg-slate-100 px-3 py-2 text-center text-lg font-black text-blue-800" data-score-preview>0</div>
-          </div>
-          <p class="mt-1 text-xs text-slate-500">Ví dụ nhập 45 → 4.5</p>
+    <div class="rounded-2xl bg-white p-5 shadow-soft">
+      <div class="flex flex-col justify-between gap-3 md:flex-row">
+        <div>
+          <h2 class="text-xl font-black text-slate-900">Phiếu chấm GK{{ lan_cham }}</h2>
+          <p class="text-sm text-slate-500">
+            {{ pt.lop.ten_lop }} · {{ pt.mon.ten_mon }} · Cán bộ chấm:
+            <b>{{ config.ten_can_bo_cham }}</b>
+          </p>
         </div>
-        {% endfor %}
-      </div>
-      <div class="rounded-xl bg-slate-50 p-4"><label class="mb-1 block text-sm font-semibold">Ghi chú</label><textarea name="ghi_chu" rows="2" class="w-full rounded-xl border px-3 py-2">{{ existing_phieu.ghi_chu|default:"" }}</textarea></div>
-      <div class="flex items-center justify-between rounded-xl bg-blue-50 p-4"><div class="text-lg font-black text-blue-900">Tổng điểm: <span data-score-total>0</span></div><div data-score-error class="hidden text-sm font-bold text-red-700"></div><button data-score-submit class="rounded-xl bg-blue-700 px-5 py-2 font-bold text-white disabled:bg-slate-300">Lưu phiếu</button></div>
-    </form>
-  </div>
 
-  {% if lan_cham == 2 and phieu_gk1 %}
-  <div id="gk1Overlay" class="hidden fixed inset-0 z-50 bg-slate-900/40 p-4">
-    <div class="ml-auto max-h-[90vh] w-full max-w-md overflow-auto rounded-2xl bg-white p-5 shadow-2xl">
-      <div class="flex items-center justify-between"><h3 class="text-lg font-black">Phiếu CBCT 1</h3><button data-close-overlay class="rounded-lg border px-3 py-1 font-bold">Đóng</button></div>
-      <p class="mt-1 text-sm text-slate-500">Bấm Ctrl + 9 để hiện/ẩn phiếu này.</p>
-      <div class="mt-4 space-y-2">{% for row in phieu_gk1_rows %}<div class="flex justify-between rounded-xl bg-slate-50 p-3"><span class="font-bold">Câu {{ row.cau_so }}</span><span>{{ row.diem }}</span></div>{% endfor %}<div class="flex justify-between rounded-xl bg-blue-50 p-3 font-black text-blue-900"><span>Tổng</span><span>{{ phieu_gk1.tong_diem }}</span></div></div>
+        <a
+          href="{% url 'cham_diem_tong_hop_can_bo' phien_thi_id=pt.id lan_cham=lan_cham %}"
+          class="rounded-xl border px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+        >
+          Xem phiếu tổng hợp
+        </a>
+      </div>
+
+      {% if mode == "edit" %}
+        <div class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-800">
+          Chế độ sửa điểm. Phiếu đã khóa chỉ admin Phòng Khảo thí được sửa.
+        </div>
+      {% endif %}      
+
+      <form method="post" class="mt-5 space-y-3" data-score-form>
+        {% csrf_token %}
+        <input type="hidden" name="action" value="submit_score">
+        <input type="hidden" name="qr_link" value="{{ qr_link }}">
+        <input type="hidden" name="mode" value="{{ mode }}">
+
+        {% if config.so_cau == 2 %}
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {% elif config.so_cau == 3 %}
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {% else %}
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
+        {% endif %}
+          {% for row in score_rows %}
+            <div class="rounded-xl border p-4">
+              <label class="mb-2 block font-bold">Câu {{ row.cau_so }}</label>
+              <div class="flex items-center gap-3">
+                <input
+                  name="diem_{{ row.cau_so }}"
+                  value="{{ row.diem }}"
+                  data-score-question="{{ row.cau_so }}"
+                  class="score-input w-full rounded-xl border px-3 py-2 text-center text-xl font-black"
+                  autocomplete="off"
+                  inputmode="decimal"
+                  placeholder="Điểm 45 → 4.5"
+                >
+                <div
+                  class="min-w-[74px] rounded-xl bg-slate-100 px-3 py-2 text-center text-lg font-black text-blue-800"
+                  data-score-preview
+                >0</div>
+              </div>
+            </div>
+          {% endfor %}
+          </div>
+
+        <div class="rounded-xl bg-slate-50 p-4">
+          <label class="mb-1 block text-sm font-semibold">Ghi chú</label>
+          <textarea name="ghi_chu" rows="2" class="w-full rounded-xl border px-3 py-2">{{ existing_phieu.ghi_chu|default:"" }}</textarea>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-blue-50 p-4">
+          <div class="text-lg font-black text-blue-900">
+            Tổng điểm: <span data-score-total>0</span>
+          </div>
+          <div data-score-error class="hidden text-sm font-bold text-red-700"></div>
+          <button
+            type="submit"
+            data-score-submit
+            class="rounded-xl bg-blue-700 px-5 py-2 font-bold text-white disabled:bg-slate-300"
+          >
+            Lưu phiếu
+          </button>
+        </div>
+      </form>
+
+      {% if lan_cham == 2 and phieu_gk1 %}
+        <div
+          id="gk1Panel"
+          class="mt-5 hidden rounded-2xl border border-slate-300 bg-slate-50 p-5"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-black text-slate-900">Phiếu chấm GK1</h3>
+              <p class="mt-1 text-sm text-slate-500">
+                Nhấn F6 để hiện hoặc ẩn. Khi hiện, điểm GK1 được sao chép vào ô GK2 để đối chiếu và chỉnh sửa.
+              </p>
+            </div>
+            <button
+              type="button"
+              id="closeGk1PanelBtn"
+              class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+            >
+              Ẩn phiếu GK1
+            </button>
+          </div>
+
+          {% if config.so_cau == 2 %}
+            <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+          {% elif config.so_cau == 3 %}
+            <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {% else %}
+            <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+          {% endif %}
+            {% for row in phieu_gk1_rows %}
+              <div
+                class="rounded-xl border border-blue-200 bg-white p-4"
+                data-gk1-question="{{ row.cau_so }}"
+                data-gk1-score="{{ row.diem }}"
+              >
+                <label class="mb-2 block font-bold text-slate-700">Câu {{ row.cau_so }}</label>
+                <div class="flex items-center gap-3">
+                  <div class="w-full rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-center text-xl font-black text-blue-800">
+                    {{ row.diem }}
+                  </div>
+                  <div class="min-w-[74px] rounded-xl bg-slate-100 px-3 py-2 text-center text-sm font-bold text-slate-600">
+                    GK1
+                  </div>
+                </div>
+              </div>
+            {% endfor %}
+            </div>
+
+          <div class="mt-3 flex items-center justify-between rounded-xl bg-blue-100 p-4 font-black text-blue-900">
+            <span>Tổng điểm GK1</span>
+            <span class="text-xl">{{ phieu_gk1.tong_diem }}</span>
+          </div>
+
+          {% if phieu_gk1.ghi_chu %}
+            <div class="mt-3 rounded-xl bg-white p-4">
+              <div class="text-sm font-bold text-slate-700">Ghi chú GK1</div>
+              <div class="mt-1 text-sm text-slate-600">{{ phieu_gk1.ghi_chu }}</div>
+            </div>
+          {% endif %}
+        </div>
+      {% endif %}
     </div>
-  </div>
-  {% endif %}
   {% endif %}
 
-  {% if not pending_config and not scoring and not need_confirm_switch %}
-  <div class="rounded-2xl bg-white p-5 shadow-soft">
-    <form method="post" class="space-y-4">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="scan">
-      <input type="hidden" name="mode" value="{{ mode }}">
-      <div>
-        <label class="mb-1 block text-sm font-semibold">Quét QR bài thi</label>
-        <input name="qr_link" id="qrInput" autofocus class="w-full rounded-xl border px-3 py-3 text-lg" autocomplete="off">
-      </div>
-    <div class="flex gap-3">
-      <a href="{% url 'cham_diem_tong_hop_man_hinh' %}" class="rounded-xl border px-4 py-2 text-sm font-bold text-slate-700">
-        Xem điểm tổng hợp
-      </a>
-      <button class="rounded-xl bg-blue-700 px-5 py-2 font-bold text-white">Quét / Tiếp tục</button>{% if mode == "edit" %}
-      <span class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 font-bold text-amber-800">Chế độ sửa điểm</span>{% endif %}
+  {% if not pending_config and not scoring and not need_confirm_switch and not all_scoring_completed %}
+    <div class="rounded-2xl bg-white p-5 shadow-soft">
+      <form method="post" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="scan">
+        <div>
+          <label class="mb-1 block text-sm font-semibold">Quét QR bài thi</label>
+          <input
+            name="qr_link"
+            id="qrInput"
+            autofocus
+            autocomplete="off"
+            class="w-full rounded-xl border px-3 py-3 text-lg"
+          >
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <a
+            href="{% url 'cham_diem_tong_hop_man_hinh' %}"
+            class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Xem điểm tổng hợp
+          </a>
+          <button
+            type="submit"
+            class="rounded-xl bg-blue-700 px-5 py-2 font-bold text-white hover:bg-blue-800"
+          >
+            Quét / Tiếp tục
+          </button>
+
+          {% if current_config and has_phieu_cham %}
+            <a
+              href="{% url 'cham_diem_tong_hop_can_bo' phien_thi_id=current_config.phien_thi_id lan_cham=current_config.lan_cham %}"
+              target="_blank"
+              class="rounded-xl bg-emerald-700 px-5 py-2 font-bold text-white hover:bg-emerald-800"
+            >
+              Phiếu chấm GK{{ current_config.lan_cham }}
+            </a>
+          {% endif %}
+        </div>
+      </form>
     </div>
-    </form>
-  </div>
   {% endif %}
 </div>
+
+{% if current_config %}
+  <div
+    id="endScoringSessionModal"
+    class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4"
+  >
+    <div class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
+      <h3 class="text-xl font-black text-slate-900">Kết thúc phiên chấm</h3>
+      <p class="mt-2 text-sm text-slate-600">
+        Các phiếu đã lưu vẫn được giữ nguyên. Cán bộ khác có thể quét QR và tạo một cấu hình mới để chấm tiếp.
+      </p>
+
+      <form method="post" class="mt-4 space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="end_config">
+        <div>
+          <label class="mb-1 block font-bold">Ghi chú kết thúc</label>
+          <textarea
+            name="ghi_chu_ket_thuc"
+            rows="3"
+            class="w-full rounded-xl border px-3 py-2"
+            placeholder="Ví dụ: Có công việc đột xuất, bàn giao cán bộ khác chấm tiếp"
+          ></textarea>
+        </div>
+        <div class="flex justify-end gap-3">
+          <button
+            type="button"
+            id="cancelEndScoringSession"
+            class="rounded-xl border px-4 py-2 font-bold text-slate-700"
+          >
+            Hủy
+          </button>
+          <button type="submit" class="rounded-xl bg-red-700 px-4 py-2 font-bold text-white">
+            Xác nhận kết thúc
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+
 <script src="{% static 'exam_token/js/cham_diem_workflow.js' %}"></script>
 {% endblock %}

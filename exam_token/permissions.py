@@ -8,8 +8,7 @@ from .constants import ROLE_ADMIN, ROLE_MANAGER, ROLE_MARKER, ROLE_PROCTOR, ROLE
 
 
 # Các role bổ sung dùng cho quy trình chấm thi hai giám khảo
-ROLE_GK1 = "giam_khao_1"
-ROLE_GK2 = "giam_khao_2"
+ROLE_GK = "giam_khao"
 ROLE_CHAIRMAN = "truong_hoi_dong"
 ROLE_SCORE_BOARD = "can_bo_cham_diem"
 
@@ -21,8 +20,7 @@ ROLE_HIERARCHY = {
         ROLE_PROCTOR,
         ROLE_MARKER,
         ROLE_VIEWER,
-        ROLE_GK1,
-        ROLE_GK2,
+        ROLE_GK,      
         ROLE_CHAIRMAN,
         ROLE_SCORE_BOARD,
     },
@@ -31,16 +29,14 @@ ROLE_HIERARCHY = {
         ROLE_PROCTOR,
         ROLE_MARKER,
         ROLE_VIEWER,
-        ROLE_GK1,
-        ROLE_GK2,
+        ROLE_GK,      
         ROLE_CHAIRMAN,
         ROLE_SCORE_BOARD,
     },
     ROLE_PROCTOR: {ROLE_PROCTOR, ROLE_VIEWER},
     ROLE_MARKER: {ROLE_MARKER, ROLE_VIEWER, ROLE_SCORE_BOARD},
-    ROLE_VIEWER: {ROLE_VIEWER},
-    ROLE_GK1: {ROLE_GK1},
-    ROLE_GK2: {ROLE_GK2},
+    ROLE_VIEWER: {ROLE_VIEWER},   
+    ROLE_GK: {ROLE_GK},
     ROLE_CHAIRMAN: {ROLE_CHAIRMAN, ROLE_SCORE_BOARD},
     ROLE_SCORE_BOARD: {ROLE_SCORE_BOARD},
 }
@@ -87,8 +83,7 @@ def user_roles(user):
             ROLE_PROCTOR,
             ROLE_MARKER,
             ROLE_VIEWER,
-            ROLE_GK1,
-            ROLE_GK2,
+            ROLE_GK,           
             ROLE_CHAIRMAN,
             ROLE_SCORE_BOARD,
         }
@@ -161,7 +156,7 @@ def require_groups(request, group_names, message="Bạn không có quyền truy 
 can_manage_users = role_required(ROLE_ADMIN)
 can_manage_exam = role_required(ROLE_ADMIN, ROLE_MANAGER, ROLE_PROCTOR)
 can_manage_qr = role_required(ROLE_ADMIN, ROLE_MANAGER)
-can_mark_exam = role_required(ROLE_ADMIN, ROLE_MANAGER, ROLE_MARKER, ROLE_GK1, ROLE_GK2)
+can_mark_exam = role_required(ROLE_ADMIN, ROLE_MANAGER, ROLE_MARKER, ROLE_GK)
 can_import_students = role_required(ROLE_ADMIN, ROLE_MANAGER)
 can_view_dashboard = role_required(ROLE_ADMIN, ROLE_MANAGER, ROLE_PROCTOR, ROLE_MARKER, ROLE_VIEWER)
 
@@ -200,13 +195,8 @@ def can_view_phien_thi(user, phien_thi):
     return True
 
 
-def can_mark_gk1(user):
-    return has_any_role(user, ROLE_ADMIN, ROLE_MANAGER, ROLE_GK1)
-
-
-def can_mark_gk2(user):
-    return has_any_role(user, ROLE_ADMIN, ROLE_MANAGER, ROLE_GK2)
-
+def can_mark_gk(user):
+    return has_any_role(user, ROLE_ADMIN, ROLE_MANAGER, ROLE_GK)
 
 def can_view_score_board(user):
     return has_any_role(user, ROLE_ADMIN, ROLE_MANAGER, ROLE_CHAIRMAN, ROLE_SCORE_BOARD)

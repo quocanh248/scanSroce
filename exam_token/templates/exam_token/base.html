@@ -47,30 +47,27 @@
           Chấm thi
         </div>
 
-        {% if request.user|has_any_group:'admin,quan_ly_thi,giam_khao_1' %}
-        <a href="{% url 'cham_diem_gk1' %}"
-          class="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-bold text-blue-500 hover:bg-white/10">
-          <span>📝</span>
-          <span>Chấm điểm GK1</span>
-        </a>
-        {% endif %}
+        {% if request.user.is_authenticated %}
+          <a
+            href="{% url 'cham_thi' %}"
+            class="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-bold text-blue-500 hover:bg-white/10">
+            <span>✏️</span>
+            <span>Chấm thi</span>
+          </a>
+        {% endif %}    
 
-        {% if request.user|has_any_group:'admin,quan_ly_thi,giam_khao_2' %}
-        <a href="{% url 'cham_diem_gk2' %}"
-          class="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-bold text-blue-500 hover:bg-white/10">
-          <span>✅</span>
-          <span>Chấm điểm GK2 / Đối chiếu</span>
-        </a>
-        {% endif %}       
-
-        {% if request.user|has_any_group:'admin,quan_ly_thi,truong_hoi_dong,can_bo_cham_diem' %}
+        {% if request.user|has_any_group:'admin,quan_ly_thi,truong_hoi_dong' %}
         <a href="{% url 'bang_diem_lop' %}"
           class="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-bold text-blue-500 hover:bg-white/10">
           <span>📊</span>
           <span>Bảng điểm lớp</span>
         </a>
-        <a href="{% url 'cham_diem_tong_hop_man_hinh' %}" class="block rounded-xl px-4 py-2 hover:bg-slate-100">
-          Xem điểm tổng hợp
+        {% endif %}
+        {% if request.user|has_any_group:'admin,quan_ly_thi,truong_hoi_dong,giam_khao' %}
+        <a href="{% url 'cham_diem_tong_hop_man_hinh' %}" 
+          class="mb-1 flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-bold text-blue-500 hover:bg-white/10">
+          <span>📈</span>
+          <span>Xem điểm phiếu chấm</span>
         </a>
         {% endif %}
       </div>

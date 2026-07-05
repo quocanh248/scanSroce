@@ -25,6 +25,8 @@ from .qr_tracking import format_print_date_prefix
 from datetime import date, datetime, timedelta
 from django.db import transaction
 from .models import ChamDiemBaiThi, PhieuCham, PhieuChamChiTiet, DoiChieuChamDiem, GanTokenBaiThi
+import re
+import unicodedata
 from .scoring_utils import parse_smart_score
 from .constants import (
     ASSIGN_CANCELED,
@@ -33,7 +35,6 @@ from .constants import (
     QR_UNUSED,
     ROLE_ADMIN,
     ROLE_MANAGER,
-    ROLE_MARKER,
     ROLE_PROCTOR,
     SESSION_COLLECTED,
     SESSION_FINISHED,
@@ -54,7 +55,7 @@ from .models import (
     QRBatch,
     QRTokenBaiThi,
 )
-from .permissions import can_import_students, can_manage_exam, can_manage_qr, can_manage_users, can_mark_exam, can_view_dashboard
+from .permissions import can_import_students, can_manage_exam, can_manage_qr, can_manage_users, can_view_dashboard
 from .services import (
     assign_qr_to_student,
     auto_collect_if_expired,
@@ -93,8 +94,38 @@ def permission_denied_page(request):
 def home_by_role(user):
     """
     Trả về URL name phù hợp với quyền của user.
-    Hàm này dùng chung cho /, login_view và chuyển trang sau đăng nhập.
+
+    Tài khoản thuộc nhóm ``giam_khao`` luôn vào màn hình chấm thi chung.
+    GK1 và GK2 chỉ là lượt chấm được xác định sau khi quét QR,
+    không còn là hai quyền tài khoản riêng biệt.
     """
+    if not user or not user.is_authenticated:
+        return "login"
+
+    if user.is_superuser:
+        return home_url_name_for_user(user)
+
+    role_names = {
+        str(name).strip().lower()
+        for name in user.groups.values_list("name", flat=True)
+        if str(name).strip()
+    }
+
+    try:
+        can_bo_role = getattr(user.can_bo, "vai_tro", None)
+    except Exception:
+        can_bo_role = None
+
+    if can_bo_role:
+        role_names.add(str(can_bo_role).strip().lower())
+
+    # Giữ ưu tiên trang quản trị cho admin/quản lý thi.
+    if role_names.intersection({"admin", "quan_ly_thi"}):
+        return home_url_name_for_user(user)
+
+    if "giam_khao" in role_names:
+        return "cham_thi"
+
     return home_url_name_for_user(user)
 
 
@@ -624,6 +655,29 @@ def bien_ban_full_class_rows(pt):
 
     return rows, summary
 
+def safe_pdf_filename(value, default="bien_ban"):
+    text = str(value or "")
+
+    # Xóa ký tự xuống dòng và ký tự điều khiển
+    text = text.replace("\r", " ")
+    text = text.replace("\n", " ")
+    text = text.replace("\t", " ")
+
+    # Chuyển tiếng Việt sang ký tự ASCII để tên file ổn định
+    text = unicodedata.normalize("NFKD", text)
+    text = text.encode("ascii", "ignore").decode("ascii")
+
+    # Loại các ký tự không hợp lệ trong tên file Windows/HTTP
+    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", text)
+
+    # Thay khoảng trắng liên tiếp bằng dấu gạch ngang
+    text = re.sub(r"\s+", "-", text)
+
+    # Xóa dấu thừa đầu và cuối
+    text = text.strip(" .-_")
+
+    return text[:150] or default
+
 @can_manage_exam
 def bien_ban_thi_pdf(request, pk):
     import io
@@ -827,10 +881,16 @@ def bien_ban_thi_pdf(request, pk):
         "In biên bản giao nộp PDF"
     )
 
+    ma_phien_an_toan = safe_pdf_filename(
+        pt.ma_phien_thi or f"phien-{pt.pk}"
+    )
+
+    filename = f"bien_ban_{ma_phien_an_toan}.pdf"
+
     return FileResponse(
         buffer,
-        filename=f"bien_ban_{pt.ma_phien_thi}.pdf",
-        content_type="application/pdf"
+        filename=filename,
+        content_type="application/pdf",
     )
 
 
@@ -973,14 +1033,20 @@ def manage_users(request):
     return render(request, 'exam_token/manage_users.html', {'form': form, 'users': users})
 
 
-@can_mark_exam
+@login_required
 def score_list(request):
+    if not require_groups(request, "giam_khao", "admin", "quan_ly_thi"):
+        return permission_denied_page(request)
+
     scans = BaiThiScanDiem.objects.select_related('phien_thi', 'hoc_vien', 'nguoi_cham').order_by('-created_at')[:200]
     return render(request, 'exam_token/score_list.html', {'scans': scans})
 
 
-@can_mark_exam
+@login_required
 def score_detail(request, pk):
+    if not require_groups(request, "giam_khao", "admin", "quan_ly_thi"):
+        return permission_denied_page(request)
+
     scan = get_object_or_404(BaiThiScanDiem.objects.select_related('phien_thi__mon', 'phien_thi__lop', 'hoc_vien', 'nguoi_cham'), pk=pk)
     if not scan.chi_tiet.exists():
         ChamDiemChiTiet.objects.bulk_create([
@@ -1267,9 +1333,9 @@ def _save_phieu_cham(request, bai_cham, lan_cham):
 
 @login_required
 def cham_diem_gk1(request):
-    if not require_groups(request, "giam_khao_1", "admin", "quan_ly_thi"):
+    if not require_groups(request, "giam_khao", "admin", "quan_ly_thi"):
         return permission_denied_page(request)
-    if not _require_group(request.user, ["giam_khao_1"]):
+    if not _require_group(request.user, ["giam_khao"]):
         return HttpResponseForbidden("Bạn không có quyền chấm lượt 1.")
 
     context = {"role_title": "Giám khảo 1", "lan_cham": 1, "bai_cham": None}
@@ -1295,9 +1361,9 @@ def cham_diem_gk1(request):
 
 @login_required
 def cham_diem_gk2(request):
-    if not require_groups(request, "giam_khao_2", "admin", "quan_ly_thi"):
+    if not require_groups(request, "giam_khao", "admin", "quan_ly_thi"):
          return permission_denied_page(request)
-    if not _require_group(request.user, ["giam_khao_2"]):
+    if not _require_group(request.user, ["giam_khao"]):
         return HttpResponseForbidden("Bạn không có quyền chấm lượt 2.")
 
     context = {"role_title": "Giám khảo 2", "lan_cham": 2, "bai_cham": None}
@@ -1325,7 +1391,7 @@ def cham_diem_gk2(request):
 
 @login_required
 def cham_diem_doi_chieu(request, pk):
-    if not _require_group(request.user, ["giam_khao_2"]):
+    if not _require_group(request.user, ["giam_khao"]):
         return HttpResponseForbidden("Bạn không có quyền đối chiếu.")
 
     bai = get_object_or_404(
@@ -1432,7 +1498,7 @@ def cham_diem_doi_chieu(request, pk):
 
 @login_required
 def cham_diem_thong_nhat(request, pk):
-    if not _require_group(request.user, ["giam_khao_1", "giam_khao_2"]):
+    if not _require_group(request.user, ["giam_khao"]):
         return HttpResponseForbidden("Bạn không có quyền chấm thống nhất.")
 
     bai = get_object_or_404(
@@ -1507,7 +1573,7 @@ def cham_diem_truong_hoi_dong(request):
 
 @login_required
 def bang_diem_lop(request):
-    if not require_groups(request, "can_bo_cham_diem", "truong_hoi_dong", "admin", "quan_ly_thi"):
+    if not require_groups(request, "giam_khao", "truong_hoi_dong", "admin", "quan_ly_thi"):
         return permission_denied_page(request)
 
     phien_thi_id = request.GET.get('phien_thi') or ''
@@ -1590,7 +1656,7 @@ def bang_diem_lop(request):
 
 @login_required
 def bang_diem_lop_pdf(request):
-    if not require_groups(request, "can_bo_cham_diem", "truong_hoi_dong", "giam_khao_1", "giam_khao_2", "admin", "quan_ly_thi"):
+    if not require_groups(request, "giam_khao", "truong_hoi_dong", "admin", "quan_ly_thi"):
         return permission_denied_page(request)
 
     import io
@@ -1703,7 +1769,7 @@ def bang_diem_lop_pdf(request):
         right_words = " ".join(digit_word(ch) for ch in right)
         return f"{left_word} phẩy {right_words}".capitalize()
 
-    def get_so_phach(bai):
+    def get_id(bai):
         """
         Ưu tiên lấy số phách từ token.noi_dung.
         Nếu hệ thống sau này có field so_phach thì bổ sung tại đây.
@@ -1717,7 +1783,7 @@ def bang_diem_lop_pdf(request):
         if not token:
             token = getattr(bai, "token", None)
 
-        for attr in ["so_phach", "noi_dung", "token"]:
+        for attr in ["id", "token"]:
             value = getattr(token, attr, None) if token else None
             if value:
                 return str(value)
@@ -1750,7 +1816,7 @@ def bang_diem_lop_pdf(request):
             diem = official_phieu.tong_diem
 
         rows.append({
-            "so_phach": get_so_phach(bai),
+            "id": get_id(bai),
             "diem_so": clean_score(diem),
             "diem_chu": score_to_words(diem),
             "ghi_chu": getattr(bai, "ghi_chu", "") or "",
@@ -1847,8 +1913,8 @@ def bang_diem_lop_pdf(request):
         c.rect(x + col_w[0] + col_w[1] + col_w[2] + col_w[3], y - header_h, col_w[4], header_h)
 
         center("STT", x + col_w[0] / 2, y - 11 * mm, 10, True)
-        center("Số", x + col_w[0] + col_w[1] / 2, y - 7 * mm, 10, True)
-        center("phách", x + col_w[0] + col_w[1] / 2, y - 13 * mm, 10, True)
+        center("ID", x + col_w[0] + col_w[1] / 2, y - 7 * mm, 10, True)
+        center("Bài thi", x + col_w[0] + col_w[1] / 2, y - 13 * mm, 10, True)
         center("Điểm bài thi", x + col_w[0] + col_w[1] + (col_w[2] + col_w[3]) / 2, y - 7 * mm, 10, True)
         center("Bằng số", x + col_w[0] + col_w[1] + col_w[2] / 2, y - 15 * mm, 9, True)
         center("Bằng chữ", x + col_w[0] + col_w[1] + col_w[2] + col_w[3] / 2, y - 15 * mm, 9, True)
@@ -1870,7 +1936,7 @@ def bang_diem_lop_pdf(request):
             center(str(stt), x + col_w[0] / 2, row_y + 2.2 * mm, 9)
 
             if row:
-                center(fit_text(row.get("so_phach", ""), col_w[1] - 2 * mm, 8), x + col_w[0] + col_w[1] / 2, row_y + 2.2 * mm, 8)
+                center(fit_text(row.get("id", ""), col_w[1] - 2 * mm, 8), x + col_w[0] + col_w[1] / 2, row_y + 2.2 * mm, 8)
                 center(fit_text(row.get("diem_so", ""), col_w[2] - 2 * mm, 9), x + col_w[0] + col_w[1] + col_w[2] / 2, row_y + 2.2 * mm, 9)
                 left(fit_text(row.get("diem_chu", ""), col_w[3] - 2 * mm, 8), x + col_w[0] + col_w[1] + col_w[2] + 1 * mm, row_y + 2.2 * mm, 8)
                 left(fit_text(row.get("ghi_chu", ""), col_w[4] - 2 * mm, 8), x + col_w[0] + col_w[1] + col_w[2] + col_w[3] + 1 * mm, row_y + 2.2 * mm, 8)
@@ -1961,4 +2027,320 @@ def bang_diem_lop_pdf(request):
         content_type="application/pdf"
     )
 
+@login_required
+def bang_diem_lop_excel(request):
+    """
+    Xuất bảng điểm chính thức của một phiên thi ra Excel.
+
+    Các cột:
+    - Mã học viên
+    - Tên học viên
+    - Mã lớp
+    - Mã môn
+    - Điểm thi
+    - Ngày thi
+    - Phòng thi
+    """
+
+    if not require_groups(
+        request,
+        "giam_khao",
+        "truong_hoi_dong",
+        "admin",
+        "quan_ly_thi",
+    ):
+        return permission_denied_page(request)
+
+    from openpyxl import Workbook
+    from openpyxl.styles import (
+        Alignment,
+        Border,
+        Font,
+        PatternFill,
+        Side,
+    )
+
+    phien_thi_id = (
+        request.GET.get("phien_thi")
+        or ""
+    ).strip()
+
+    if not phien_thi_id:
+        messages.error(
+            request,
+            "Vui lòng chọn phiên thi trước khi xuất Excel.",
+        )
+        return redirect("bang_diem_lop")
+
+    pt = get_object_or_404(
+        PhienThi.objects.select_related(
+            "lop",
+            "mon",
+        ),
+        pk=phien_thi_id,
+    )
+
+    phieu_qs = (
+        PhieuCham.objects
+        .select_related("nguoi_cham")
+        .prefetch_related("chi_tiet")
+        .order_by("lan_cham", "id")
+    )
+
+    bai_chams = (
+        ChamDiemBaiThi.objects
+        .filter(phien_thi=pt)
+        .select_related(
+            "gan_token",
+            "gan_token__hoc_vien",
+            "phien_thi",
+            "phien_thi__lop",
+            "phien_thi__mon",
+        )
+        .prefetch_related(
+            Prefetch(
+                "phieu_cham",
+                queryset=phieu_qs,
+            )
+        )
+        .order_by(
+            "gan_token__hoc_vien__so_bao_danh",
+            "gan_token__hoc_vien__ho_ten",
+            "id",
+        )
+    )
+
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Bảng điểm"
+
+    headers = [
+        "Mã học viên",
+        "Tên học viên",
+        "Mã lớp",
+        "Mã môn",
+        "Điểm thi",
+        "Ngày thi",
+        "Phòng thi",
+    ]
+
+    worksheet.append(headers)
+
+    header_fill = PatternFill(
+        fill_type="solid",
+        fgColor="1D4ED8",
+    )
+
+    header_font = Font(
+        bold=True,
+        color="FFFFFF",
+    )
+
+    thin_side = Side(
+        style="thin",
+        color="D1D5DB",
+    )
+
+    cell_border = Border(
+        left=thin_side,
+        right=thin_side,
+        top=thin_side,
+        bottom=thin_side,
+    )
+
+    # Định dạng hàng tiêu đề.
+    for cell in worksheet[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(
+            horizontal="center",
+            vertical="center",
+        )
+        cell.border = cell_border
+
+    worksheet.row_dimensions[1].height = 24
+
+    row_number = 2
+
+    for bai in bai_chams:
+        gan_token = getattr(
+            bai,
+            "gan_token",
+            None,
+        )
+
+        hoc_vien = getattr(
+            gan_token,
+            "hoc_vien",
+            None,
+        )
+
+        if not hoc_vien:
+            continue
+
+        official_phieu = None
+        phieus = [
+            phieu
+            for phieu in bai.phieu_cham.all()
+            if phieu.trang_thai != "huy"
+        ]
+
+        # Ưu tiên phiếu thống nhất, sau đó GK2, cuối cùng GK1.
+        for lan_cham in (3, 2, 1):
+            found = [
+                phieu
+                for phieu in phieus
+                if int(phieu.lan_cham) == lan_cham
+            ]
+
+            if found:
+                official_phieu = found[-1]
+                break
+
+        if bai.diem_chinh_thuc is not None:
+            diem_thi = bai.diem_chinh_thuc
+        elif official_phieu:
+            diem_thi = official_phieu.tong_diem
+        else:
+            diem_thi = None
+
+        excel_score = None
+
+        if diem_thi not in (None, ""):
+            try:
+                excel_score = float(diem_thi)
+            except (TypeError, ValueError):
+                excel_score = str(diem_thi)
+
+        worksheet.append([
+            getattr(hoc_vien, "ma_hoc_vien", "") or "",
+            getattr(hoc_vien, "ho_ten", "") or "",
+            getattr(pt, "lop_id", "") or "",
+            getattr(pt, "mon_id", "") or "",
+            excel_score,
+            pt.ngay_thi,
+            pt.phong_thi or "",
+        ])
+
+        # Mã học viên, mã lớp, mã môn giữ kiểu văn bản.
+        worksheet.cell(
+            row=row_number,
+            column=1,
+        ).number_format = "@"
+
+        worksheet.cell(
+            row=row_number,
+            column=3,
+        ).number_format = "@"
+
+        worksheet.cell(
+            row=row_number,
+            column=4,
+        ).number_format = "@"
+
+        # Điểm thi hiển thị tối đa 2 số thập phân.
+        worksheet.cell(
+            row=row_number,
+            column=5,
+        ).number_format = "0.##"
+
+        # Ngày thi hiển thị dd/mm/yyyy.
+        worksheet.cell(
+            row=row_number,
+            column=6,
+        ).number_format = "dd/mm/yyyy"
+
+        for cell in worksheet[row_number]:
+            cell.border = cell_border
+            cell.alignment = Alignment(
+                vertical="center",
+            )
+
+        worksheet.cell(
+            row=row_number,
+            column=5,
+        ).alignment = Alignment(
+            horizontal="center",
+            vertical="center",
+        )
+
+        worksheet.cell(
+            row=row_number,
+            column=6,
+        ).alignment = Alignment(
+            horizontal="center",
+            vertical="center",
+        )
+
+        row_number += 1
+
+    # Cố định tiêu đề và bật bộ lọc.
+    worksheet.freeze_panes = "A2"
+    worksheet.auto_filter.ref = (
+        f"A1:G{max(1, worksheet.max_row)}"
+    )
+
+    # Độ rộng các cột.
+    column_widths = {
+        "A": 20,
+        "B": 32,
+        "C": 18,
+        "D": 18,
+        "E": 14,
+        "F": 16,
+        "G": 18,
+    }
+
+    for column, width in column_widths.items():
+        worksheet.column_dimensions[column].width = width
+
+    worksheet.sheet_view.showGridLines = False
+
+    lop_code = safe_pdf_filename(
+        pt.lop_id,
+        default="lop",
+    )
+
+    mon_code = safe_pdf_filename(
+        pt.mon_id,
+        default="mon",
+    )
+
+    ngay_thi = (
+        pt.ngay_thi.strftime("%Y%m%d")
+        if pt.ngay_thi
+        else "khong-ngay"
+    )
+
+    filename = (
+        f"bang-diem-{lop_code}-"
+        f"{mon_code}-{ngay_thi}.xlsx"
+    )
+
+    response = HttpResponse(
+        content_type=(
+            "application/vnd.openxmlformats-officedocument"
+            ".spreadsheetml.sheet"
+        )
+    )
+
+    response["Content-Disposition"] = (
+        f'attachment; filename="{filename}"'
+    )
+
+    workbook.save(response)
+
+    try:
+        log_action(
+            request,
+            "export_grade_excel",
+            pt,
+            "phien_thi",
+            pt.pk,
+            "Xuất bảng điểm lớp ra Excel",
+        )
+    except Exception:
+        pass
+
+    return response
 

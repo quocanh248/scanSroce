@@ -15,24 +15,28 @@
       </div>
     </div>
 
-    <form method="get" class="mt-5 grid grid-cols-1 gap-3 md:grid-cols-12">
-      <div class="md:col-span-4">
-        <label class="mb-1 block text-sm font-semibold text-slate-700">Tìm lớp/môn/ID phiên</label>
-        <input name="q" value="{{ q }}" class="w-full rounded-xl border px-3 py-2" placeholder="Ví dụ: K1, Tin học, 12">
-      </div>
-      <div class="md:col-span-6">
+    <form method="get" class="mt-5 flex flex-row items-end gap-3">     
+      <div class="flex-1">
         <label class="mb-1 block text-sm font-semibold text-slate-700">Phiên thi</label>
-        <select name="phien_thi" class="w-full rounded-xl border px-3 py-2">
-          <option value="">-- Chọn phiên thi --</option>
+        <input 
+          type="text" 
+          list="phien_thi_list" 
+          name="phien_thi" 
+          class="w-full rounded-xl border px-3 py-2" 
+          placeholder="-- Gõ để tìm hoặc chọn phiên thi --"
+          value="{{ selected_pt.id|default:'' }}"
+        >
+
+        <datalist id="phien_thi_list">
           {% for pt in phien_list %}
-            <option value="{{ pt.id }}" {% if selected_pt and selected_pt.id == pt.id %}selected{% endif %}>
+            <option value="{{ pt.id }}">
               #{{ pt.id }} · {{ pt.lop.ten_lop|default:"-" }} · {{ pt.mon.ten_mon|default:"-" }}
             </option>
           {% endfor %}
-        </select>
-      </div>
-      <div class="flex items-end md:col-span-2">
-        <button class="w-full rounded-xl bg-blue-700 px-4 py-2 font-bold text-white">Xem</button>
+        </datalist>
+      </div>      
+      <div>
+        <button style="width: 148px;" class="mt-6 rounded-xl bg-blue-700 px-6 py-2 font-bold text-white whitespace-nowrap">Xem</button>
       </div>
     </form>
   </div>
@@ -66,12 +70,13 @@
     </div>
   </div>
 
-  <div class="overflow-x-auto rounded-2xl bg-white shadow-soft">
-    <table class="min-w-full text-xs">
+  <div class="w-full overflow-x-auto rounded-2xl bg-white shadow-soft">
+  
+    <table class="min-w-full text-xs whitespace-nowrap">
       <thead class="bg-slate-100 text-slate-700">
         <tr>
           <th class="px-3 py-2 text-left">STT</th>
-          <th class="px-3 py-2 text-left">ID qr_token bài thi</th>
+          <th class="px-3 py-2 text-left">ID bài thi</th>
           {% for c in cau_range %}<th class="px-3 py-2 text-center">CBCT1 C{{ c }}</th>{% endfor %}
           <th class="px-3 py-2 text-center">Tổng 1</th>
           {% for c in cau_range %}<th class="px-3 py-2 text-center">CBCT2 C{{ c }}</th>{% endfor %}
@@ -87,10 +92,10 @@
         </tr>
       </thead>
       <tbody>
-        {% for row in rows %}
-        <tr class="border-t align-top {% if row.need_processing %}bg-amber-50{% elif row.doi_chieu_done %}bg-emerald-50{% endif %}">
+        {% for row in rows %}       
+        <tr class="border-t align-top {% if row.need_processing %}bg-amber-100 {% elif row.doi_chieu_done %}bg-emerald-100 {% endif %}">
           <td class="px-3 py-2">{{ forloop.counter }}</td>
-          <td class="px-3 py-2 font-semibold">{{ row.token_ids }}</td>
+          <td class="px-3 py-2 font-semibold">{{ row.token_ids }} </td>
           {% for c in cau_range %}<td class="px-3 py-2 text-center">{{ row.scores1|get_item:c }}</td>{% endfor %}
           <td class="px-3 py-2 text-center font-bold">{{ row.phieu1.tong_diem|default:"" }}</td>
           {% for c in cau_range %}<td class="px-3 py-2 text-center">{{ row.scores2|get_item:c }}</td>{% endfor %}
@@ -113,6 +118,7 @@
         {% endfor %}
       </tbody>
     </table>
+
   </div>
   {% else %}
   <div class="rounded-2xl bg-white p-8 text-center text-slate-500 shadow-soft">

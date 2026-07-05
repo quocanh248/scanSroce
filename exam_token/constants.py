@@ -2,16 +2,14 @@ ROLE_ADMIN = 'admin'
 ROLE_MANAGER = 'quan_ly_thi'
 ROLE_PROCTOR = 'can_bo_coi_thi'
 ROLE_MARKER = 'can_bo_cham_diem'
-ROLE_MARKER_1 = 'giam_khao_1'
-ROLE_MARKER_2 = 'giam_khao_2'
+ROLE_MARKER = 'giam_khao'
 ROLE_VIEWER = 'viewer'
 
 ROLE_CHOICES = [
     (ROLE_ADMIN, 'Admin'),
     (ROLE_MANAGER, 'Quản lý thi'),
     (ROLE_PROCTOR, 'Cán bộ coi thi'),   
-    (ROLE_MARKER_1, 'Giám khảo 1'),
-    (ROLE_MARKER_2, 'Giám khảo 2'),
+    (ROLE_MARKER, 'Giám khảo chấm thi'),   
     (ROLE_VIEWER, 'Viewer'),
 ]
 

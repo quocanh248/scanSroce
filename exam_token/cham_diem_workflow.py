@@ -1,10 +1,12 @@
 from decimal import Decimal
 import io
+from pathlib import Path
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import Q, Prefetch
+from django.db.models import Prefetch, Q
 from django.http import FileResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -16,56 +18,160 @@ from .constants import ASSIGN_CANCELED
 from .models import (
     CauHinhChamThi,
     ChamDiemBaiThi,
-    PhieuCham,
-    PhieuChamChiTiet,
     DoiChieuChamDiem,
     GanTokenBaiThi,
     PhienThi,
+    PhieuCham,
+    PhieuChamChiTiet,
 )
-from .scoring_rules import AUTO_GK2, ACTION_LABELS, classify_score_difference
+from .scoring_rules import ACTION_LABELS, AUTO_GK2, classify_score_difference
 from .scoring_utils import parse_smart_score
 
-CANCELLED_ASSIGN_STATUSES = {ASSIGN_CANCELED, "huy", "da_huy", "cancelled", "canceled"}
+
+CANCELLED_ASSIGN_STATUSES = {
+    ASSIGN_CANCELED,
+    "huy",
+    "da_huy",
+    "cancelled",
+    "canceled",
+}
 COLLECTED_ASSIGN_STATUSES = {"da_thu", "collected"}
+SCORING_GROUPS = {
+    "admin",
+    "quan_ly_thi",
+    "giam_khao",
+}
+CURRENT_SCORING_CONFIG_SESSION_KEY = "cham_thi_current_config_id"
 
 
-def is_admin_manager(user):
-    return bool(user and user.is_authenticated and (user.is_superuser or user.groups.filter(name__in=["admin", "quan_ly_thi"]).exists()))
+def _register_pdf_fonts():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    normal = getattr(settings, "VIETNAMESE_PDF_FONT_PATH", "")
+    bold = getattr(settings, "VIETNAMESE_PDF_BOLD_FONT_PATH", "")
+    font_name = "TimesNewRomanVN"
+    bold_name = "TimesNewRomanVNBold"
+
+    try:
+        if normal and Path(normal).exists():
+            pdfmetrics.registerFont(TTFont(font_name, normal))
+        else:
+            font_name = "Helvetica"
+
+        if bold and Path(bold).exists():
+            pdfmetrics.registerFont(TTFont(bold_name, bold))
+        else:
+            bold_name = "Helvetica-Bold"
+    except Exception:
+        font_name = "Helvetica"
+        bold_name = "Helvetica-Bold"
+
+    return font_name, bold_name
+
+
+def get_user_role_names(user):
+    roles = set()
+
+    if not user or not user.is_authenticated:
+        return roles
+
+    roles.update(user.groups.values_list("name", flat=True))
+
+    try:
+        can_bo = user.can_bo
+    except Exception:
+        can_bo = None
+
+    if can_bo:
+        vai_tro = getattr(can_bo, "vai_tro", None)
+        if vai_tro:
+            roles.add(vai_tro)
+
+    return {
+        str(role).strip().lower()
+        for role in roles
+        if str(role).strip()
+    }
 
 
 def in_groups(user, names):
     if not user or not user.is_authenticated:
         return False
+
     if user.is_superuser:
         return True
-    return user.groups.filter(name__in=names).exists()
+
+    allowed = {
+        str(name).strip().lower()
+        for name in names
+        if str(name).strip()
+    }
+    return bool(get_user_role_names(user).intersection(allowed))
+
+
+def is_admin_manager(user):
+    return in_groups(user, ["admin", "quan_ly_thi"])
+
+
+def can_access_scoring(user):
+    return in_groups(user, SCORING_GROUPS)
 
 
 def can_score_lan(user, lan_cham):
-    if lan_cham == 1:
-        return in_groups(user, ["admin", "quan_ly_thi", "giam_khao_1"])
-    if lan_cham == 2:
-        return in_groups(user, ["admin", "quan_ly_thi", "giam_khao_2"])
-    return is_admin_manager(user) or in_groups(user, ["truong_hoi_dong"])
+    """
+    GK1 và GK2 là lượt chấm nghiệp vụ, không phải quyền tài khoản.
+
+    Tài khoản thuộc nhóm ``giam_khao`` được chấm cả lượt 1 và lượt 2.
+    Admin/quản lý thi vẫn được phép hỗ trợ hai lượt chấm.
+    Lượt 3/phiếu thống nhất giữ quyền cho admin, quản lý thi
+    hoặc trưởng hội đồng.
+    """
+    if not user or not user.is_authenticated:
+        return False
+
+    if user.is_superuser:
+        return True
+
+    try:
+        lan_cham = int(lan_cham)
+    except (TypeError, ValueError):
+        return False
+
+    if lan_cham in (1, 2):
+        return in_groups(
+            user,
+            ["admin", "quan_ly_thi", "giam_khao"],
+        )
+
+    if lan_cham == 3:
+        return in_groups(
+            user,
+            ["admin", "quan_ly_thi", "truong_hoi_dong"],
+        )
+
+    return False
 
 
 def user_display(user):
     if not user:
         return ""
-    name = ""
+
     try:
-        name = (user.get_full_name() or "").strip()
+        full_name = (user.get_full_name() or "").strip()
     except Exception:
-        pass
-    return name or getattr(user, "username", "") or ""
+        full_name = ""
+
+    return full_name or getattr(user, "username", "") or ""
 
 
 def fmt_score(value):
-    if value in [None, ""]:
+    if value in (None, ""):
         return ""
+
     try:
-        d = Decimal(str(value)).quantize(Decimal("0.01"))
-        return f"{d:.2f}".rstrip("0").rstrip(".")
+        number = Decimal(str(value)).quantize(Decimal("0.01"))
+        return f"{number:.2f}".rstrip("0").rstrip(".")
     except Exception:
         return str(value)
 
@@ -74,31 +180,55 @@ def find_gan_token_by_qr(qr_text):
     qr_text = str(qr_text or "").strip()
     if not qr_text:
         raise ValueError("Vui lòng quét QR bài thi.")
+
     gan = (
         GanTokenBaiThi.objects
-        .select_related("phien_thi", "phien_thi__lop", "phien_thi__mon", "hoc_vien", "token")
-        .filter(Q(token__qr_link=qr_text) | Q(token__token=qr_text) | Q(token__public_token=qr_text))
+        .select_related(
+            "phien_thi",
+            "phien_thi__lop",
+            "phien_thi__mon",
+            "hoc_vien",
+            "token",
+        )
+        .filter(
+            Q(token__qr_link=qr_text)
+            | Q(token__token=qr_text)
+            | Q(token__public_token=qr_text)
+        )
         .exclude(trang_thai__in=CANCELLED_ASSIGN_STATUSES)
         .first()
     )
+
     if not gan:
         raise ValueError("Không tìm thấy bài thi theo QR đã quét.")
+
     if getattr(gan, "trang_thai", "") not in COLLECTED_ASSIGN_STATUSES:
         raise ValueError("Chỉ được chấm bài đã thu.")
+
     return gan
 
 
 def get_or_create_bai_cham_by_student(gan):
-    """Một thí sinh = một bài chấm, dù có nhiều tờ/QR."""
+    """Một thí sinh chỉ có một bài chấm dù có nhiều tờ QR."""
     bai = (
         ChamDiemBaiThi.objects
-        .select_related("gan_token", "gan_token__hoc_vien", "phien_thi", "token")
-        .filter(phien_thi=gan.phien_thi, gan_token__hoc_vien=gan.hoc_vien)
+        .select_related(
+            "gan_token",
+            "gan_token__hoc_vien",
+            "phien_thi",
+            "token",
+        )
+        .filter(
+            phien_thi=gan.phien_thi,
+            gan_token__hoc_vien=gan.hoc_vien,
+        )
         .order_by("id")
         .first()
     )
+
     if bai:
         return bai
+
     return ChamDiemBaiThi.objects.create(
         gan_token=gan,
         phien_thi=gan.phien_thi,
@@ -110,7 +240,10 @@ def get_or_create_bai_cham_by_student(gan):
 def required_students_count(phien_thi):
     return (
         GanTokenBaiThi.objects
-        .filter(phien_thi=phien_thi, trang_thai__in=COLLECTED_ASSIGN_STATUSES)
+        .filter(
+            phien_thi=phien_thi,
+            trang_thai__in=COLLECTED_ASSIGN_STATUSES,
+        )
         .exclude(trang_thai__in=CANCELLED_ASSIGN_STATUSES)
         .values("hoc_vien_id")
         .distinct()
@@ -121,8 +254,14 @@ def required_students_count(phien_thi):
 def scored_students_count(phien_thi, lan_cham):
     return (
         PhieuCham.objects
-        .filter(bai_cham__phien_thi=phien_thi, lan_cham=lan_cham, trang_thai="da_nop")
-        .exclude(bai_cham__gan_token__trang_thai__in=CANCELLED_ASSIGN_STATUSES)
+        .filter(
+            bai_cham__phien_thi=phien_thi,
+            lan_cham=lan_cham,
+            trang_thai="da_nop",
+        )
+        .exclude(
+            bai_cham__gan_token__trang_thai__in=CANCELLED_ASSIGN_STATUSES
+        )
         .values("bai_cham__gan_token__hoc_vien_id")
         .distinct()
         .count()
@@ -134,43 +273,73 @@ def is_lan_full(phien_thi, lan_cham):
     return required > 0 and scored_students_count(phien_thi, lan_cham) >= required
 
 
+def get_default_lan_cham(phien_thi):
+    """
+    GK1 chưa đủ thì mặc định GK1.
+    GK1 đủ nhưng GK2 chưa đủ thì mặc định GK2.
+    Cả hai đủ thì trả về None.
+    """
+    required = required_students_count(phien_thi)
+    if required <= 0:
+        return 1
+
+    scored_gk1 = scored_students_count(phien_thi, 1)
+    if scored_gk1 < required:
+        return 1
+
+    scored_gk2 = scored_students_count(phien_thi, 2)
+    if scored_gk2 < required:
+        return 2
+
+    return None
+
+
 def get_config(phien_thi, lan_cham):
-    return CauHinhChamThi.objects.filter(phien_thi=phien_thi, lan_cham=lan_cham).first()
-
-
-def get_or_create_config(phien_thi, lan_cham, ten_can_bo_cham, so_cau, user):
-    if lan_cham == 2:
-        cfg1 = get_config(phien_thi, 1)
-        if not cfg1:
-            raise ValueError("Chưa có cấu hình chấm lần 1.")
-        so_cau = cfg1.so_cau
-    so_cau = int(so_cau)
-    if so_cau not in [2, 3, 4]:
-        raise ValueError("Số câu hỏi chỉ được chọn 2, 3 hoặc 4.")
-    cfg, created = CauHinhChamThi.objects.get_or_create(
-        phien_thi=phien_thi,
-        lan_cham=lan_cham,
-        defaults={
-            "ten_can_bo_cham": str(ten_can_bo_cham or "").strip(),
-            "so_cau": so_cau,
-            "created_by": user,
-        },
+    """Lấy cấu hình mới nhất của một lượt chấm để tương thích các màn hình cũ."""
+    return (
+        CauHinhChamThi.objects
+        .filter(phien_thi=phien_thi, lan_cham=lan_cham)
+        .order_by("-is_active", "-created_at", "-id")
+        .first()
     )
-    if not created and (not cfg.is_locked or is_admin_manager(user)):
-        cfg.ten_can_bo_cham = str(ten_can_bo_cham or cfg.ten_can_bo_cham or "").strip()
-        cfg.so_cau = so_cau if lan_cham == 1 else (get_config(phien_thi, 1).so_cau)
-        if not cfg.created_by_id:
-            cfg.created_by = user
-        cfg.save(update_fields=["ten_can_bo_cham", "so_cau", "created_by"])
-    return cfg
+
+
+def get_fixed_question_count(phien_thi):
+    """Số câu được cố định ngay từ cấu hình đầu tiên của phiên thi."""
+    config = (
+        CauHinhChamThi.objects
+        .filter(phien_thi=phien_thi)
+        .order_by("created_at", "id")
+        .first()
+    )
+    if config:
+        return int(config.so_cau)
+
+    phieu = (
+        PhieuCham.objects
+        .filter(
+            bai_cham__phien_thi=phien_thi,
+            trang_thai="da_nop",
+        )
+        .order_by("created_at", "id")
+        .first()
+    )
+    if phieu:
+        return int(phieu.so_cau)
+
+    return None
 
 
 def phieu_for_bai(bai, lan_cham):
     return (
         PhieuCham.objects
-        .select_related("nguoi_cham")
+        .select_related("nguoi_cham", "cau_hinh")
         .prefetch_related("chi_tiet")
-        .filter(bai_cham=bai, lan_cham=lan_cham, trang_thai="da_nop")
+        .filter(
+            bai_cham=bai,
+            lan_cham=lan_cham,
+            trang_thai="da_nop",
+        )
         .order_by("-submitted_at", "-id")
         .first()
     )
@@ -179,37 +348,52 @@ def phieu_for_bai(bai, lan_cham):
 def scores_from_phieu(phieu):
     if not phieu:
         return {}
-    return {int(x.cau_so): x.diem for x in phieu.chi_tiet.all()}
+    return {int(item.cau_so): item.diem for item in phieu.chi_tiet.all()}
 
 
 def score_rows(so_cau, phieu=None):
     scores = scores_from_phieu(phieu)
-    return [{"cau_so": i, "diem": fmt_score(scores.get(i))} for i in range(1, int(so_cau) + 1)]
+    return [
+        {"cau_so": number, "diem": fmt_score(scores.get(number))}
+        for number in range(1, int(so_cau) + 1)
+    ]
 
 
 def collect_scores_from_post(request, so_cau):
     rows = []
     total = Decimal("0.00")
-    for i in range(1, int(so_cau) + 1):
-        raw = request.POST.get(f"diem_{i}", "")
-        if str(raw or "").strip() == "":
-            raise ValueError(f"Vui lòng nhập điểm câu {i}.")
-        diem = parse_smart_score(raw)
-        rows.append((i, diem))
-        total += diem
+
+    for number in range(1, int(so_cau) + 1):
+        raw_value = request.POST.get(f"diem_{number}", "")
+        if str(raw_value or "").strip() == "":
+            raise ValueError(f"Vui lòng nhập điểm câu {number}.")
+
+        score = parse_smart_score(raw_value)
+        rows.append((number, score))
+        total += score
+
     total = total.quantize(Decimal("0.01"))
     if total > Decimal("10.00"):
         raise ValueError("Tổng điểm không được vượt quá 10.")
+
     return rows, total
 
 
-def save_or_update_phieu(request, bai, lan_cham, cfg, edit=False):
+def save_or_update_phieu(request, bai, cfg, edit=False):
+    lan_cham = int(cfg.lan_cham)
     existing = phieu_for_bai(bai, lan_cham)
+
     if existing and not edit:
         raise ValueError("Bài thi này đã được chấm. Vui lòng quét bài khác.")
+
     if existing and existing.is_locked and not is_admin_manager(request.user):
-        raise ValueError("Phiếu chấm đã khóa. Chỉ admin Phòng Khảo thí được sửa.")
+        raise ValueError(
+            "Phiếu chấm đã khóa. Chỉ admin Phòng Khảo thí được sửa."
+        )
+
     rows, total = collect_scores_from_post(request, cfg.so_cau)
+    note = request.POST.get("ghi_chu", "").strip()
+
     with transaction.atomic():
         if existing:
             phieu = existing
@@ -217,13 +401,25 @@ def save_or_update_phieu(request, bai, lan_cham, cfg, edit=False):
             phieu.nguoi_cham = request.user
             phieu.ten_can_bo_cham = cfg.ten_can_bo_cham
             phieu.so_cau = cfg.so_cau
-            phieu.ghi_chu = request.POST.get("ghi_chu", "").strip()
+            phieu.ghi_chu = note
             phieu.submitted_at = timezone.now()
-            phieu.save(update_fields=["tong_diem", "nguoi_cham", "ten_can_bo_cham", "so_cau", "ghi_chu", "submitted_at"])
+            phieu.cau_hinh = cfg
+            phieu.save(
+                update_fields=[
+                    "tong_diem",
+                    "nguoi_cham",
+                    "ten_can_bo_cham",
+                    "so_cau",
+                    "ghi_chu",
+                    "submitted_at",
+                    "cau_hinh",
+                ]
+            )
             phieu.chi_tiet.all().delete()
         else:
             phieu = PhieuCham.objects.create(
                 bai_cham=bai,
+                cau_hinh=cfg,
                 lan_cham=lan_cham,
                 nguoi_cham=request.user,
                 ten_can_bo_cham=cfg.ten_can_bo_cham,
@@ -231,137 +427,555 @@ def save_or_update_phieu(request, bai, lan_cham, cfg, edit=False):
                 tong_diem=total,
                 trang_thai="da_nop",
                 submitted_at=timezone.now(),
-                ghi_chu=request.POST.get("ghi_chu", "").strip(),
+                ghi_chu=note,
             )
-        PhieuChamChiTiet.objects.bulk_create([PhieuChamChiTiet(phieu_cham=phieu, cau_so=cau, diem=diem) for cau, diem in rows])
-        bai.trang_thai = "da_cham_gk1" if lan_cham == 1 else "da_cham_gk2" if lan_cham == 2 else "hoan_tat"
-        if lan_cham == 3:
+
+        PhieuChamChiTiet.objects.bulk_create(
+            [
+                PhieuChamChiTiet(
+                    phieu_cham=phieu,
+                    cau_so=number,
+                    diem=score,
+                )
+                for number, score in rows
+            ]
+        )
+
+        if lan_cham == 1:
+            bai.trang_thai = "da_cham_gk1"
+        elif lan_cham == 2:
+            bai.trang_thai = "da_cham_gk2"
+        else:
+            bai.trang_thai = "hoan_tat"
             bai.diem_chinh_thuc = total
-        bai.save(update_fields=["trang_thai", "diem_chinh_thuc", "updated_at"])
+
+        update_fields = ["trang_thai", "updated_at"]
+        if lan_cham == 3:
+            update_fields.append("diem_chinh_thuc")
+        bai.save(update_fields=update_fields)
+
     return phieu
 
 
-def current_session_key(lan_cham):
-    return f"cham_diem_current_phien_lan_{lan_cham}"
+def get_current_scoring_config(request):
+    config_id = request.session.get(CURRENT_SCORING_CONFIG_SESSION_KEY)
+    if not config_id:
+        return None
+
+    try:
+        config_id = int(config_id)
+    except (TypeError, ValueError):
+        request.session.pop(CURRENT_SCORING_CONFIG_SESSION_KEY, None)
+        request.session.modified = True
+        return None
+
+    config = (
+        CauHinhChamThi.objects
+        .select_related(
+            "phien_thi",
+            "phien_thi__lop",
+            "phien_thi__mon",
+            "created_by",
+        )
+        .filter(pk=config_id, is_active=True, is_locked=False)
+        .first()
+    )
+
+    if not config:
+        request.session.pop(CURRENT_SCORING_CONFIG_SESSION_KEY, None)
+        request.session.modified = True
+
+    return config
 
 
-def render_scan(request, lan_cham, **ctx):
-    ctx.setdefault("lan_cham", lan_cham)
-    ctx.setdefault("role_title", "Cán bộ chấm thi 1" if lan_cham == 1 else "Cán bộ chấm thi 2")
-    ctx.setdefault("mode", request.GET.get("mode") or request.POST.get("mode") or "")
-    return render(request, "exam_token/cham_diem_workflow_scan.html", ctx)
+def set_current_scoring_config(request, config):
+    request.session[CURRENT_SCORING_CONFIG_SESSION_KEY] = int(config.pk)
+    request.session.modified = True
+
+
+def clear_current_scoring_config(request):
+    request.session.pop(CURRENT_SCORING_CONFIG_SESSION_KEY, None)
+    request.session.modified = True
 
 
 def check_lan2_allowed(phien_thi):
     if not is_lan_full(phien_thi, 1):
         required = required_students_count(phien_thi)
         scored = scored_students_count(phien_thi, 1)
-        raise ValueError(f"CBCT 1 chưa chấm đủ bài. Đã chấm {scored}/{required} thí sinh.")
+        raise ValueError(
+            f"GK1 chưa chấm đủ bài. Đã chấm {scored}/{required} thí sinh."
+        )
 
 
-def handle_scan(request, lan_cham, allow_switch=False):
-    qr_text = request.POST.get("qr_link", "").strip()
-    mode = request.POST.get("mode", "") or request.GET.get("mode", "")
-    gan = find_gan_token_by_qr(qr_text)
-    pt = gan.phien_thi
-    if lan_cham == 2:
-        check_lan2_allowed(pt)
-    key = current_session_key(lan_cham)
-    current_id = request.session.get(key)
-    if current_id and int(current_id) != int(pt.pk) and not allow_switch:
-        old_pt = PhienThi.objects.select_related("lop", "mon").filter(pk=current_id).first()
-        return render_scan(request, lan_cham, need_confirm_switch=True, old_pt=old_pt, new_pt=pt, qr_link=qr_text, mode=mode)
-    request.session[key] = pt.pk
-    cfg = get_config(pt, lan_cham)
-    cfg1 = get_config(pt, 1)
-    if not cfg:
-        return render_scan(request, lan_cham, pending_config=True, pt=pt, qr_link=qr_text, fixed_so_cau=(cfg1.so_cau if lan_cham == 2 and cfg1 else None), mode=mode)
+def create_scoring_config(request, gan):
+    if get_current_scoring_config(request):
+        raise ValueError(
+            "Đang có một phiên chấm hoạt động. Hãy kết thúc phiên chấm hiện tại trước."
+        )
+
+    ten_can_bo = request.POST.get("ten_can_bo_cham", "").strip()
+    if not ten_can_bo:
+        raise ValueError("Vui lòng nhập tên cán bộ chấm thi.")
+
+    try:
+        lan_cham = int(request.POST.get("lan_cham", ""))
+    except (TypeError, ValueError):
+        raise ValueError("Vai trò chấm không hợp lệ.")
+
+    if lan_cham not in (1, 2):
+        raise ValueError("Vai trò chấm chỉ được là GK1 hoặc GK2.")
+
+    if not can_score_lan(request.user, lan_cham):
+        raise ValueError("Tài khoản không có quyền chấm thi.")
+
+    with transaction.atomic():
+        phien_thi = (
+            PhienThi.objects
+            .select_for_update()
+            .select_related("lop", "mon")
+            .get(pk=gan.phien_thi_id)
+        )
+
+        if lan_cham == 1 and is_lan_full(phien_thi, 1):
+            raise ValueError("GK1 đã chấm đủ toàn bộ bài. Hãy chuyển sang GK2.")
+
+        if lan_cham == 2:
+            check_lan2_allowed(phien_thi)
+            if is_lan_full(phien_thi, 2):
+                raise ValueError("GK2 đã chấm đủ toàn bộ bài của phiên thi này.")
+
+        active_config = (
+            CauHinhChamThi.objects
+            .filter(
+                phien_thi=phien_thi,
+                is_active=True,
+            )
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if active_config:
+            raise ValueError(
+                f"Đang có ca chấm GK{active_config.lan_cham} hoạt động của "
+                f"{active_config.ten_can_bo_cham}. "
+                "Cán bộ đó cần kết thúc phiên chấm trước khi bàn giao."
+            )
+
+        fixed_so_cau = get_fixed_question_count(phien_thi)
+        if fixed_so_cau:
+            so_cau = fixed_so_cau
+        else:
+            try:
+                so_cau = int(request.POST.get("so_cau", 2))
+            except (TypeError, ValueError):
+                so_cau = 2
+
+            if so_cau not in (2, 3, 4):
+                raise ValueError("Số câu hỏi chỉ được chọn 2, 3 hoặc 4.")
+
+        config = CauHinhChamThi.objects.create(
+            phien_thi=phien_thi,
+            lan_cham=lan_cham,
+            ten_can_bo_cham=ten_can_bo,
+            so_cau=so_cau,
+            created_by=request.user,
+            is_active=True,
+            is_completed=False,
+            is_locked=False,
+        )
+
+    set_current_scoring_config(request, config)
+    return config
+
+
+def end_scoring_config(request, config, note=""):
+    if not config:
+        raise ValueError("Không có phiên chấm đang hoạt động.")
+
+    now = timezone.now()
+    required = required_students_count(config.phien_thi)
+    scored = scored_students_count(config.phien_thi, config.lan_cham)
+    completed = required > 0 and scored >= required
+
+    config.is_active = False
+    config.ended_at = now
+    config.ended_by = request.user
+    config.ghi_chu_ket_thuc = str(note or "").strip()
+    config.is_completed = completed
+    config.completed_at = now if completed else None
+    config.save(
+        update_fields=[
+            "is_active",
+            "ended_at",
+            "ended_by",
+            "ghi_chu_ket_thuc",
+            "is_completed",
+            "completed_at",
+            "updated_at",
+        ]
+    )
+    clear_current_scoring_config(request)
+    return scored, required
+
+
+def build_progress_context(phien_thi):
+    required = required_students_count(phien_thi)
+    scored_gk1 = scored_students_count(phien_thi, 1)
+    scored_gk2 = scored_students_count(phien_thi, 2)
+    return {
+        "required": required,
+        "scored_gk1": scored_gk1,
+        "scored_gk2": scored_gk2,
+        "gk1_full": required > 0 and scored_gk1 >= required,
+        "gk2_full": required > 0 and scored_gk2 >= required,
+    }
+
+
+def render_scan(request, **context):
+    config = context.get("config") or get_current_scoring_config(request)
+    phien_thi = (
+        context.get("pt")
+        or context.get("phien_thi")
+        or (config.phien_thi if config else None)
+    )
+
+    context.setdefault("role_title", "Chấm thi")
+    context.setdefault(
+        "mode",
+        request.GET.get("mode") or request.POST.get("mode") or "",
+    )
+    context["config"] = config
+    context["current_config"] = config
+
+    if config:
+        context["lan_cham"] = int(config.lan_cham)
+        context["pt"] = config.phien_thi
+        context["phien_thi"] = config.phien_thi
+        phien_thi = config.phien_thi
+
+    if phien_thi:
+        context["pt"] = phien_thi
+        context["phien_thi"] = phien_thi
+        context.update(
+            {
+                key: value
+                for key, value in build_progress_context(phien_thi).items()
+                if key not in context
+            }
+        )
+
+        lan_cham = context.get("lan_cham")
+        context["has_phieu_cham"] = bool(
+            lan_cham
+            and PhieuCham.objects.filter(
+                bai_cham__phien_thi=phien_thi,
+                lan_cham=lan_cham,
+                trang_thai="da_nop",
+            ).exists()
+        )
+    else:
+        context.setdefault("has_phieu_cham", False)
+
+    return render(
+        request,
+        "exam_token/cham_diem_workflow_scan.html",
+        context,
+    )
+
+
+def render_pending_config(request, gan, qr_text):
+    phien_thi = gan.phien_thi
+    progress = build_progress_context(phien_thi)
+    suggested_lan = get_default_lan_cham(phien_thi)
+    fixed_so_cau = get_fixed_question_count(phien_thi)
+
+    if suggested_lan is None:
+        return render_scan(
+            request,
+            pt=phien_thi,
+            phien_thi=phien_thi,
+            all_scoring_completed=True,
+            qr_link=qr_text,
+            **progress,
+        )
+
+    blocking_active_config = (
+        CauHinhChamThi.objects
+        .select_related("created_by")
+        .filter(
+            phien_thi=phien_thi,
+            is_active=True,
+        )
+        .order_by("-created_at", "-id")
+        .first()
+    )
+
+    allow_lan1 = (
+        not blocking_active_config
+        and can_score_lan(request.user, 1)
+        and not progress["gk1_full"]
+    )
+    allow_lan2 = (
+        not blocking_active_config
+        and can_score_lan(request.user, 2)
+        and progress["gk1_full"]
+        and not progress["gk2_full"]
+    )
+
+    selected_lan = request.POST.get("lan_cham") or suggested_lan
+    try:
+        selected_lan = int(selected_lan)
+    except (TypeError, ValueError):
+        selected_lan = suggested_lan
+
+    if selected_lan == 1 and not allow_lan1:
+        selected_lan = 2 if allow_lan2 else suggested_lan
+    elif selected_lan == 2 and not allow_lan2:
+        selected_lan = 1 if allow_lan1 else suggested_lan
+
+    return render_scan(
+        request,
+        pending_config=True,
+        pt=phien_thi,
+        phien_thi=phien_thi,
+        qr_link=qr_text,
+        default_lan_cham=suggested_lan,
+        selected_lan_cham=selected_lan,
+        fixed_so_cau=fixed_so_cau,
+        allow_lan1=allow_lan1,
+        allow_lan2=allow_lan2,
+        has_available_role=(allow_lan1 or allow_lan2),
+        blocking_active_config=blocking_active_config,
+        submitted_ten_can_bo=request.POST.get("ten_can_bo_cham", ""),
+        **progress,
+    )
+
+
+def render_scoring_form(request, gan, config, qr_text):
+    phien_thi = gan.phien_thi
+
+    if config.phien_thi_id != phien_thi.pk:
+        raise ValueError("Bài thi không thuộc phiên chấm hiện tại.")
+
+    if int(config.lan_cham) == 2:
+        check_lan2_allowed(phien_thi)
+
     bai = get_or_create_bai_cham_by_student(gan)
-    existing = phieu_for_bai(bai, lan_cham)
+    existing = phieu_for_bai(bai, config.lan_cham)
+    mode = request.POST.get("mode") or request.GET.get("mode") or ""
+
     if existing and mode != "edit":
         messages.error(request, "Bài thi này đã được chấm. Vui lòng quét bài khác.")
-        return render_scan(request, lan_cham, config=cfg, pt=pt, mode=mode)
+        return render_scan(request, config=config)
+
     if existing and existing.is_locked and not is_admin_manager(request.user):
-        messages.error(request, "Phiếu chấm đã khóa. Muốn sửa điểm cần tài khoản admin Phòng Khảo thí.")
-        return render_scan(request, lan_cham, config=cfg, pt=pt, mode=mode)
-    phieu_gk1 = phieu_for_bai(bai, 1) if lan_cham == 2 else None
-    return render_scan(request, lan_cham, scoring=True, pt=pt, bai_cham=bai, gan=gan, qr_link=qr_text, config=cfg, score_rows=score_rows(cfg.so_cau, existing), existing_phieu=existing, phieu_gk1=phieu_gk1, phieu_gk1_rows=score_rows(cfg.so_cau, phieu_gk1), mode=mode)
+        messages.error(
+            request,
+            "Phiếu chấm đã khóa. Muốn sửa điểm cần tài khoản admin Phòng Khảo thí.",
+        )
+        return render_scan(request, config=config)
+
+    phieu_gk1 = phieu_for_bai(bai, 1) if int(config.lan_cham) == 2 else None
+    if int(config.lan_cham) == 2 and not phieu_gk1:
+        raise ValueError("Bài thi này chưa có phiếu GK1 nên chưa thể chấm GK2.")
+
+    return render_scan(
+        request,
+        config=config,
+        scoring=True,
+        pt=phien_thi,
+        phien_thi=phien_thi,
+        lan_cham=int(config.lan_cham),
+        bai_cham=bai,
+        gan=gan,
+        qr_link=qr_text,
+        score_rows=score_rows(config.so_cau, existing),
+        existing_phieu=existing,
+        phieu_gk1=phieu_gk1,
+        phieu_gk1_rows=score_rows(config.so_cau, phieu_gk1),
+        mode=mode,
+    )
+
+
+def handle_scan(request, allow_switch=False):
+    qr_text = request.POST.get("qr_link", "").strip()
+    gan = find_gan_token_by_qr(qr_text)
+    phien_thi = gan.phien_thi
+    config = get_current_scoring_config(request)
+
+    if config and config.phien_thi_id != phien_thi.pk:
+        if not allow_switch:
+            return render_scan(
+                request,
+                config=config,
+                need_confirm_switch=True,
+                old_pt=config.phien_thi,
+                new_pt=phien_thi,
+                qr_link=qr_text,
+            )
+
+        end_scoring_config(
+            request,
+            config,
+            note="Tự động kết thúc do chuyển sang phiên thi khác.",
+        )
+        config = None
+
+    if not config:
+        return render_pending_config(request, gan, qr_text)
+
+    return render_scoring_form(request, gan, config, qr_text)
+
+
+@login_required
+def cham_thi(request):
+    if not can_access_scoring(request.user):
+        return HttpResponseForbidden("Bạn không có quyền chấm thi.")
+
+    if request.method == "POST":
+        action = request.POST.get("action", "").strip()
+
+        try:
+            if action == "scan":
+                return handle_scan(request)
+
+            if action == "confirm_switch":
+                return handle_scan(request, allow_switch=True)
+
+            if action == "cancel_switch":
+                messages.info(request, "Đã hủy chuyển sang lớp/môn khác.")
+                return redirect("cham_thi")
+
+            if action == "save_config_then_scan":
+                qr_text = request.POST.get("qr_link", "").strip()
+                gan = find_gan_token_by_qr(qr_text)
+                config = create_scoring_config(request, gan)
+                messages.success(
+                    request,
+                    f"Đã bắt đầu phiên chấm GK{config.lan_cham} - {config.ten_can_bo_cham}.",
+                )
+                return render_scoring_form(request, gan, config, qr_text)
+
+            if action == "submit_score":
+                config = get_current_scoring_config(request)
+                if not config:
+                    raise ValueError(
+                        "Phiên chấm đã kết thúc hoặc chưa được cấu hình. Vui lòng quét lại QR."
+                    )
+
+                qr_text = request.POST.get("qr_link", "").strip()
+                gan = find_gan_token_by_qr(qr_text)
+                if gan.phien_thi_id != config.phien_thi_id:
+                    raise ValueError("Bài thi không thuộc phiên chấm hiện tại.")
+
+                if int(config.lan_cham) == 2:
+                    check_lan2_allowed(gan.phien_thi)
+
+                bai = get_or_create_bai_cham_by_student(gan)
+                save_or_update_phieu(
+                    request=request,
+                    bai=bai,
+                    cfg=config,
+                    edit=(request.POST.get("mode", "").strip() == "edit"),
+                )
+                messages.success(request, "Đã lưu phiếu chấm.")
+                return redirect("cham_thi")
+
+            if action == "end_config":
+                config = get_current_scoring_config(request)
+                scored, required = end_scoring_config(
+                    request,
+                    config,
+                    note=request.POST.get("ghi_chu_ket_thuc", ""),
+                )
+                messages.success(
+                    request,
+                    f"Đã kết thúc phiên chấm. Tiến độ hiện tại: {scored}/{required} thí sinh.",
+                )
+                return redirect("cham_thi")
+
+            raise ValueError("Thao tác chấm điểm không hợp lệ.")
+
+        except Exception as exc:
+            messages.error(request, str(exc))
+
+            if action == "save_config_then_scan":
+                try:
+                    qr_text = request.POST.get("qr_link", "").strip()
+                    gan = find_gan_token_by_qr(qr_text)
+                    return render_pending_config(request, gan, qr_text)
+                except Exception:
+                    pass
+
+    return render_scan(request)
 
 
 @login_required
 def cham_diem_gk1(request):
-    return cham_diem_scan_workflow(request, 1)
+    """Giữ URL cũ để không làm hỏng bookmark, nhưng chuyển về menu chấm thi chung."""
+    return redirect("cham_thi")
 
 
 @login_required
 def cham_diem_gk2(request):
-    return cham_diem_scan_workflow(request, 2)
+    """Giữ URL cũ để không làm hỏng bookmark, nhưng chuyển về menu chấm thi chung."""
+    return redirect("cham_thi")
 
 
-@login_required
-def cham_diem_scan_workflow(request, lan_cham):
-    if not can_score_lan(request.user, lan_cham):
-        return HttpResponseForbidden("Bạn không có quyền chấm lượt này.")
-    if request.method == "POST":
-        action = request.POST.get("action", "")
-        try:
-            if action == "scan":
-                return handle_scan(request, lan_cham)
-            if action == "confirm_switch":
-                request.session.pop(current_session_key(lan_cham), None)
-                return handle_scan(request, lan_cham, allow_switch=True)
-            if action == "cancel_switch":
-                messages.info(request, "Đã hủy chuyển sang lớp/môn khác.")
-                return redirect("cham_diem_gk1" if lan_cham == 1 else "cham_diem_gk2")
-            if action == "save_config_then_scan":
-                qr_text = request.POST.get("qr_link", "").strip()
-                gan = find_gan_token_by_qr(qr_text)
-                if lan_cham == 2:
-                    check_lan2_allowed(gan.phien_thi)
-                ten = request.POST.get("ten_can_bo_cham", "").strip()
-                if not ten:
-                    raise ValueError("Vui lòng nhập tên cán bộ chấm thi.")
-                get_or_create_config(gan.phien_thi, lan_cham, ten, request.POST.get("so_cau") or 2, request.user)
-                request.session[current_session_key(lan_cham)] = gan.phien_thi_id
-                messages.success(request, "Đã lưu cấu hình phiên chấm.")
-                return handle_scan(request, lan_cham, allow_switch=True)
-            if action == "submit_score":
-                qr_text = request.POST.get("qr_link", "").strip()
-                mode = request.POST.get("mode", "")
-                gan = find_gan_token_by_qr(qr_text)
-                if lan_cham == 2:
-                    check_lan2_allowed(gan.phien_thi)
-                cfg = get_config(gan.phien_thi, lan_cham)
-                if not cfg:
-                    raise ValueError("Chưa có cấu hình phiên chấm. Vui lòng quét lại QR để cấu hình.")
-                bai = get_or_create_bai_cham_by_student(gan)
-                save_or_update_phieu(request, bai, lan_cham, cfg, edit=(mode == "edit"))
-                messages.success(request, "Đã lưu phiếu chấm.")
-                return redirect("cham_diem_gk1" if lan_cham == 1 else "cham_diem_gk2")
-        except Exception as exc:
-            messages.error(request, str(exc))
-    return render_scan(request, lan_cham)
+def cham_diem_scan_workflow(request, lan_cham=None):
+    """Hàm tương thích với code cũ; không còn tách riêng GK1 và GK2."""
+    return redirect("cham_thi")
 
 
 @login_required
 def cham_diem_tong_hop_can_bo(request, lan_cham, phien_thi_id):
-    if not can_score_lan(request.user, lan_cham):
-        return HttpResponseForbidden("Bạn không có quyền xem phiếu tổng hợp lượt này.")
+    # if not can_score_lan(request.user, lan_cham):
+    #     return HttpResponseForbidden("Bạn không có quyền xem phiếu tổng hợp lượt này.")
     pt = get_object_or_404(PhienThi.objects.select_related("lop", "mon"), pk=phien_thi_id)
     cfg = get_config(pt, lan_cham)
     if request.method == "POST" and request.POST.get("action") == "finish":
-        if not cfg:
+        configs = CauHinhChamThi.objects.filter(
+            phien_thi=pt,
+            lan_cham=lan_cham,
+        )
+        if not configs.exists():
             messages.error(request, "Chưa có cấu hình phiên chấm.")
-            return redirect("cham_diem_tong_hop_can_bo", lan_cham=lan_cham, phien_thi_id=pt.pk)
+            return redirect(
+                "cham_diem_tong_hop_can_bo",
+                lan_cham=lan_cham,
+                phien_thi_id=pt.pk,
+            )
+
         now = timezone.now()
-        cfg.is_completed = True
-        cfg.completed_at = now
-        cfg.is_locked = True
-        cfg.locked_at = now
-        cfg.save(update_fields=["is_completed", "completed_at", "is_locked", "locked_at"])
-        PhieuCham.objects.filter(bai_cham__phien_thi=pt, lan_cham=lan_cham, trang_thai="da_nop").update(is_locked=True, locked_at=now)
-        messages.success(request, "Đã hoàn thành việc nhập điểm. Phiếu đã nhập đã được khóa.")
-        return redirect("cham_diem_tong_hop_can_bo", lan_cham=lan_cham, phien_thi_id=pt.pk)
+        configs.update(
+            is_active=False,
+            is_completed=True,
+            completed_at=now,
+            is_locked=True,
+            locked_at=now,
+        )
+        PhieuCham.objects.filter(
+            bai_cham__phien_thi=pt,
+            lan_cham=lan_cham,
+            trang_thai="da_nop",
+        ).update(is_locked=True, locked_at=now)
+
+        current_config = get_current_scoring_config(request)
+        if (
+            current_config
+            and current_config.phien_thi_id == pt.pk
+            and int(current_config.lan_cham) == int(lan_cham)
+        ):
+            clear_current_scoring_config(request)
+
+        messages.success(
+            request,
+            "Đã hoàn thành lượt chấm. Tất cả ca chấm và phiếu đã nhập đã được khóa.",
+        )
+        return redirect(
+            "cham_diem_tong_hop_can_bo",
+            lan_cham=lan_cham,
+            phien_thi_id=pt.pk,
+        )
     required = required_students_count(pt)
     scored = scored_students_count(pt, lan_cham)
     is_full = required > 0 and scored >= required
@@ -380,32 +994,841 @@ def cham_diem_tong_hop_can_bo(request, lan_cham, phien_thi_id):
 
 @login_required
 def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
+    import io
+    import math
+    from datetime import date, datetime
+
+    from django.http import FileResponse, HttpResponseForbidden
+    from django.shortcuts import get_object_or_404
+
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfgen import canvas
+
     if not can_score_lan(request.user, lan_cham):
         return HttpResponseForbidden("Bạn không có quyền in phiếu.")
-    pt = get_object_or_404(PhienThi.objects.select_related("lop", "mon"), pk=phien_thi_id)
+
+    pt = get_object_or_404(
+        PhienThi.objects.select_related("lop", "mon"),
+        pk=phien_thi_id,
+    )
+
     cfg = get_config(pt, lan_cham)
-    phieus = PhieuCham.objects.select_related("bai_cham", "bai_cham__token", "bai_cham__gan_token", "bai_cham__gan_token__hoc_vien").filter(bai_cham__phien_thi=pt, lan_cham=lan_cham, trang_thai="da_nop").order_by("bai_cham__gan_token__hoc_vien__so_bao_danh", "id")
-    buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=A4); w, h = A4; x = 12*mm; y = h-15*mm
-    c.setFont("Helvetica-Bold", 13); c.drawCentredString(w/2, y, f"PHIEU CHAM CAN BO {lan_cham}"); y -= 10*mm
-    c.setFont("Helvetica", 10); c.drawString(x, y, f"Mon: {pt.mon.ten_mon if pt.mon else ''}"); c.drawString(95*mm, y, f"Lop: {pt.lop.ten_lop if pt.lop else ''}"); y -= 6*mm
-    c.drawString(x, y, f"Can bo cham: {cfg.ten_can_bo_cham if cfg else ''}"); y -= 10*mm
-    headers = ["STT", "ID QR", "Tong", "Ghi chu"]; widths = [15*mm, 35*mm, 25*mm, 110*mm]; row_h = 8*mm
-    for idx, p in enumerate(phieus, 1):
-        if y < 20*mm:
-            c.showPage(); y = h-15*mm
-        cells = [idx, getattr(p.bai_cham.token, "id", "") if p.bai_cham and p.bai_cham.token_id else "", fmt_score(p.tong_diem), p.ghi_chu or ""]
-        xx = x
-        for cell, cw in zip(cells, widths):
-            c.rect(xx, y-row_h, cw, row_h); c.drawString(xx+1*mm, y-5*mm, str(cell)[:50]); xx += cw
-        y -= row_h
-    y -= 18*mm; c.setFont("Helvetica-Bold", 10); c.drawCentredString(145*mm, y, "CAN BO CHAM THI"); y -= 18*mm; c.setFont("Helvetica", 10); c.drawCentredString(145*mm, y, cfg.ten_can_bo_cham if cfg else "")
-    c.save(); buf.seek(0)
-    return FileResponse(buf, filename=f"phieu_cham_cbct_{lan_cham}_{pt.pk}.pdf", content_type="application/pdf")
+
+    phieus = list(
+        PhieuCham.objects
+        .select_related(
+            "bai_cham",
+            "bai_cham__token",
+            "bai_cham__gan_token",
+            "bai_cham__gan_token__hoc_vien",
+        )
+        .prefetch_related("chi_tiet")
+        .filter(
+            bai_cham__phien_thi=pt,
+            lan_cham=lan_cham,
+            trang_thai="da_nop",
+        )
+        .order_by(
+            "bai_cham__gan_token__hoc_vien__so_bao_danh",
+            "id",
+        )
+    )
+
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=A4)
+
+    page_width, page_height = A4
+
+    # Dùng hàm đăng ký font hiện có của project.
+    font, bold = _register_pdf_fonts()
+
+    left_margin = 12 * mm
+    right_margin = 12 * mm
+    table_width = page_width - left_margin - right_margin
+
+    rows_per_page = 23
+    row_height = 7 * mm
+
+    # Số câu lấy từ cấu hình phiên chấm.
+    so_cau = getattr(cfg, "so_cau", 2) if cfg else 2
+
+    try:
+        so_cau = int(so_cau)
+    except (TypeError, ValueError):
+        so_cau = 2
+
+    # Hỗ trợ từ 2 đến 5 câu.
+    so_cau = max(2, min(so_cau, 5))
+
+    ten_mon = ""
+    if pt.mon:
+        ten_mon = (
+            getattr(pt.mon, "ten_mon", "")
+            or getattr(pt.mon, "ten", "")
+            or str(pt.mon)
+        )
+
+    ten_lop = ""
+    if pt.lop:
+        ten_lop = (
+            getattr(pt.lop, "ten_lop", "")
+            or getattr(pt.lop, "ten", "")
+            or str(pt.lop)
+        )
+
+    ngay_thi = (
+        getattr(pt, "ngay_thi", None)
+        or getattr(pt, "ngay", None)
+        or getattr(pt, "created_at", None)
+    )
+
+    if isinstance(ngay_thi, datetime):
+        ngay_thi = ngay_thi.date()
+
+    if isinstance(ngay_thi, date):
+        ngay_thi_text = ngay_thi.strftime("%d/%m/%Y")
+    else:
+        ngay_thi_text = str(ngay_thi or "")
+
+    ten_can_bo = ""
+    if cfg:
+        ten_can_bo = (cfg.ten_can_bo_cham or "").strip()
+
+    # ------------------------------------------------------------------
+    # Các hàm hỗ trợ
+    # ------------------------------------------------------------------
+
+    def fit_text(text, max_width, font_name, font_size):
+        value = str(text or "").strip()
+
+        if pdfmetrics.stringWidth(
+            value,
+            font_name,
+            font_size,
+        ) <= max_width:
+            return value
+
+        suffix = "..."
+
+        while value:
+            candidate = value + suffix
+
+            if pdfmetrics.stringWidth(
+                candidate,
+                font_name,
+                font_size,
+            ) <= max_width:
+                return candidate
+
+            value = value[:-1]
+
+        return ""
+
+    def draw_centered(
+        text,
+        x,
+        y,
+        width,
+        height,
+        font_name=None,
+        font_size=9,
+    ):
+        font_name = font_name or font
+
+        value = fit_text(
+            text,
+            width - 2 * mm,
+            font_name,
+            font_size,
+        )
+
+        c.setFont(font_name, font_size)
+
+        c.drawCentredString(
+            x + width / 2,
+            y + height / 2 - font_size * 0.35,
+            value,
+        )
+
+    def draw_left(
+        text,
+        x,
+        y,
+        width,
+        height,
+        font_name=None,
+        font_size=9,
+    ):
+        font_name = font_name or font
+
+        value = fit_text(
+            text,
+            width - 3 * mm,
+            font_name,
+            font_size,
+        )
+
+        c.setFont(font_name, font_size)
+
+        c.drawString(
+            x + 1.5 * mm,
+            y + height / 2 - font_size * 0.35,
+            value,
+        )
+
+    def draw_info_field(
+        label,
+        value,
+        x_start,
+        x_end,
+        y,
+        label_font=None,
+        label_size=11,
+        value_font=None,
+        value_size=10.5,
+    ):       
+
+        label_font = label_font or bold
+        value_font = value_font or font
+
+        value = str(value or "").strip()
+
+        # Vẽ nhãn
+        c.setFont(label_font, label_size)
+        c.drawString(x_start, y, label)
+
+        label_width = pdfmetrics.stringWidth(
+            label,
+            label_font,
+            label_size,
+        )
+
+        value_x = x_start + label_width + 2 * mm
+        line_y = y - 1.2 * mm
+
+        # Vẽ dòng chấm
+        c.saveState()
+        c.setLineWidth(0.5)
+        c.setDash(1, 1.5)
+        c.line(
+            value_x,
+            line_y,
+            x_end,
+            line_y,
+        )
+        c.restoreState()
+
+        if not value:
+            return
+
+        # Cắt ngắn nội dung nếu quá dài
+        value_text = fit_text(
+            value,
+            x_end - value_x - 2 * mm,
+            value_font,
+            value_size,
+        )
+
+        text_width = pdfmetrics.stringWidth(
+            value_text,
+            value_font,
+            value_size,
+        )
+
+        # Che dòng chấm phía sau phần chữ
+        c.saveState()
+        c.setFillColorRGB(1, 1, 1)
+        c.rect(
+            value_x + 0.5 * mm,
+            y - 2.2 * mm,
+            text_width + 2 * mm,
+            5 * mm,
+            stroke=0,
+            fill=1,
+        )
+        c.restoreState()
+
+        # Vẽ giá trị
+        c.setFont(value_font, value_size)
+        c.drawString(
+            value_x + 1 * mm,
+            y,
+            value_text,
+        )
+    ma_mon = ""
+    if pt.mon:
+        ma_mon = (
+            getattr(pt.mon, "ma_mon", "")
+            or getattr(pt.mon, "ma_mon_hoc", "")
+            or ""
+        )
+    def draw_page_header():   
+
+        top_y = page_height - 17 * mm
+
+        # ============================================================
+        # KHỐI CƠ QUAN BÊN TRÁI
+        # ============================================================
+
+        left_center = 52 * mm
+
+        c.setFont(font, 12)
+        c.drawCentredString(
+            left_center,
+            top_y,
+            "BỘ CÔNG AN",
+        )
+
+        c.setFont(bold, 12)
+        c.drawCentredString(
+            left_center,
+            top_y - 6 * mm,
+            "TRƯỜNG ĐẠI HỌC CSND",
+        )
+
+        c.setLineWidth(0.6)
+        c.line(
+            30 * mm,
+            top_y - 7.5 * mm,
+            74 * mm,
+            top_y - 7.5 * mm,
+        )
+
+        # ============================================================
+        # KHỐI QUỐC HIỆU BÊN PHẢI
+        # ============================================================
+
+        right_center = 144 * mm
+
+        c.setFont(bold, 12)
+        c.drawCentredString(
+            right_center,
+            top_y,
+            "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM",
+        )
+
+        c.setFont(bold, 11)
+        c.drawCentredString(
+            right_center,
+            top_y - 6 * mm,
+            "Độc lập - Tự do - Hạnh phúc",
+        )
+
+        c.setLineWidth(0.6)
+        c.line(
+            118 * mm,
+            top_y - 7.5 * mm,
+            170 * mm,
+            top_y - 7.5 * mm,
+        )
+
+        # ============================================================
+        # TÊN PHIẾU
+        # ============================================================
+
+        title_y = top_y - 19 * mm
+
+        c.setFont(bold, 15)
+        c.drawCentredString(
+            page_width / 2,
+            title_y,
+            "PHIẾU CHẤM THI",
+        )
+
+        # Dòng cán bộ chấm thi lần...
+        subtitle_y = title_y - 6 * mm
+
+        c.setFont(font, 11)
+        c.drawCentredString(
+            page_width / 2,
+            subtitle_y,
+            f"(Cán bộ chấm thi lần {lan_cham})",
+        )
+
+        # ============================================================
+        # THÔNG TIN MÔN, MÃ MÔN, LỚP, TÚI
+        # ============================================================
+
+        first_info_y = subtitle_y - 9 * mm
+
+        # Dòng 1: Tên môn chấm - Mã môn
+        draw_info_field(
+            label="Tên môn chấm:",
+            value=ten_mon,
+            x_start=left_margin,
+            x_end=142 * mm,
+            y=first_info_y,
+        )
+
+        draw_info_field(
+            label="Mã môn:",
+            value=ma_mon,
+            x_start=144 * mm,
+            x_end=page_width - right_margin,
+            y=first_info_y,
+        )
+
+        # Dòng 2: Tên lớp - Túi số
+        second_info_y = first_info_y - 8 * mm
+
+        draw_info_field(
+            label="Tên lớp:",
+            value=ten_lop,
+            x_start=left_margin,
+            x_end=142 * mm,
+            y=second_info_y,
+        )
+
+        draw_info_field(
+            label="Túi số:",
+            value="",
+            x_start=144 * mm,
+            x_end=page_width - right_margin,
+            y=second_info_y,
+        )
+
+        # Vị trí bắt đầu của bảng
+        return second_info_y - 6 * mm
+
+    # ------------------------------------------------------------------
+    # Độ rộng cột
+    # ------------------------------------------------------------------
+
+    stt_width = 14 * mm
+    id_width = 34 * mm
+    total_width = 25 * mm
+    note_width = 42 * mm
+
+    question_group_width = (
+        table_width
+        - stt_width
+        - id_width
+        - total_width
+        - note_width
+    )
+
+    question_width = question_group_width / so_cau
+
+    def draw_table_header(table_top):
+        """
+        Vẽ tiêu đề bảng hai tầng.
+        """
+
+        first_header_height = 8 * mm
+        second_header_height = 7 * mm
+        full_header_height = first_header_height + second_header_height
+
+        bottom_y = table_top - full_header_height
+
+        x = left_margin
+
+        c.setLineWidth(0.5)
+
+        # STT
+        c.rect(
+            x,
+            bottom_y,
+            stt_width,
+            full_header_height,
+        )
+
+        draw_centered(
+            "STT",
+            x,
+            bottom_y,
+            stt_width,
+            full_header_height,
+            bold,
+            10,
+        )
+
+        x += stt_width
+
+        # ID bài thi
+        c.rect(
+            x,
+            bottom_y,
+            id_width,
+            full_header_height,
+        )
+
+        draw_centered(
+            "ID bài thi",
+            x,
+            bottom_y,
+            id_width,
+            full_header_height,
+            bold,
+            10,
+        )
+
+        x += id_width
+
+        # Nhóm câu
+        c.rect(
+            x,
+            table_top - first_header_height,
+            question_group_width,
+            first_header_height,
+        )
+
+        draw_centered(
+            "Câu",
+            x,
+            table_top - first_header_height,
+            question_group_width,
+            first_header_height,
+            bold,
+            10,
+        )
+
+        for cau_so in range(1, so_cau + 1):
+            c.rect(
+                x,
+                bottom_y,
+                question_width,
+                second_header_height,
+            )
+
+            draw_centered(
+                cau_so,
+                x,
+                bottom_y,
+                question_width,
+                second_header_height,
+                font,
+                10,
+            )
+
+            x += question_width
+
+        # Tổng điểm
+        c.rect(
+            x,
+            bottom_y,
+            total_width,
+            full_header_height,
+        )
+
+        draw_centered(
+            "Điểm",
+            x,
+            bottom_y,
+            total_width,
+            full_header_height,
+            bold,
+            10,
+        )
+
+        x += total_width
+
+        # Ghi chú
+        c.rect(
+            x,
+            bottom_y,
+            note_width,
+            full_header_height,
+        )
+
+        draw_centered(
+            "Nhận xét",
+            x,
+            bottom_y,
+            note_width,
+            full_header_height,
+            bold,
+            10,
+        )
+
+        return bottom_y
+
+    def get_bai_thi_id(phieu):
+        bai_cham = getattr(phieu, "bai_cham", None)
+
+        if not bai_cham:
+            return ""
+
+        token_id = getattr(bai_cham, "token_id", None)
+
+        if token_id:
+            return token_id
+
+        token = getattr(bai_cham, "token", None)
+
+        if token:
+            return getattr(token, "id", "") or ""
+
+        gan_token = getattr(bai_cham, "gan_token", None)
+
+        if gan_token:
+            return (
+                getattr(gan_token, "token_id", None)
+                or getattr(gan_token, "id", "")
+                or ""
+            )
+
+        return ""
+
+    def get_question_scores(phieu):
+        result = {}
+
+        try:
+            details = phieu.chi_tiet.all()
+        except Exception:
+            details = []
+
+        for detail in details:
+            cau_so = (
+                getattr(detail, "cau_so", None)
+                or getattr(detail, "so_cau", None)
+            )
+
+            diem = getattr(detail, "diem", None)
+
+            if diem is None:
+                diem = getattr(detail, "diem_cau", None)
+
+            try:
+                cau_so = int(cau_so)
+            except (TypeError, ValueError):
+                continue
+
+            result[cau_so] = fmt_score(diem)
+
+        return result
+
+    def draw_data_row(row_top, stt, phieu=None):
+        row_bottom = row_top - row_height
+        x = left_margin
+
+        scores = get_question_scores(phieu) if phieu else {}
+
+        # STT
+        c.rect(
+            x,
+            row_bottom,
+            stt_width,
+            row_height,
+        )
+
+        draw_centered(
+            stt,
+            x,
+            row_bottom,
+            stt_width,
+            row_height,
+            font,
+            9,
+        )
+
+        x += stt_width
+
+        # ID bài thi
+        c.rect(
+            x,
+            row_bottom,
+            id_width,
+            row_height,
+        )
+
+        draw_centered(
+            get_bai_thi_id(phieu) if phieu else "",
+            x,
+            row_bottom,
+            id_width,
+            row_height,
+            font,
+            8,
+        )
+
+        x += id_width
+
+        # Điểm từng câu
+        for cau_so in range(1, so_cau + 1):
+            c.rect(
+                x,
+                row_bottom,
+                question_width,
+                row_height,
+            )
+
+            draw_centered(
+                scores.get(cau_so, ""),
+                x,
+                row_bottom,
+                question_width,
+                row_height,
+                font,
+                9,
+            )
+
+            x += question_width
+
+        # Tổng điểm
+        c.rect(
+            x,
+            row_bottom,
+            total_width,
+            row_height,
+        )
+
+        tong_diem = ""
+
+        if phieu:
+            tong_diem = fmt_score(phieu.tong_diem)
+
+        draw_centered(
+            tong_diem,
+            x,
+            row_bottom,
+            total_width,
+            row_height,
+            bold,
+            9,
+        )
+
+        x += total_width
+
+        # Ghi chú
+        c.rect(
+            x,
+            row_bottom,
+            note_width,
+            row_height,
+        )
+
+        draw_left(
+            phieu.ghi_chu if phieu else "",
+            x,
+            row_bottom,
+            note_width,
+            row_height,
+            font,
+            8,
+        )
+
+        return row_bottom
+
+    def draw_last_page_signature():
+        """
+        Chỉ vẽ trên trang cuối.
+        Cố định phần ký tên phía dưới trang.
+        """
+
+        c.setFont(font, 11)
+        c.drawString(
+            left_margin,
+            51 * mm,
+            f"- Tổng số bài: {len(phieus)}",
+        )
+
+        signature_x = 154 * mm
+
+        c.setFont(font, 11)
+        c.drawCentredString(
+            signature_x,
+            47 * mm,
+            "Ngày.....Tháng.....Năm.....",
+        )
+
+        c.setFont(bold, 12)
+        c.drawCentredString(
+            signature_x,
+            39 * mm,
+            "CÁN BỘ CHẤM THI",
+        )
+
+        c.setFont(font, 10)
+        c.drawCentredString(
+            signature_x,
+            33 * mm,
+            "(Ký và ghi rõ họ tên)",
+        )
+
+        if ten_can_bo:
+            c.setFont(bold, 11)
+            c.drawCentredString(
+                signature_x,
+                10 * mm,
+                ten_can_bo,
+            )
+
+    # ------------------------------------------------------------------
+    # Vẽ các trang
+    # ------------------------------------------------------------------
+
+    total_pages = max(
+        1,
+        math.ceil(len(phieus) / rows_per_page),
+    )
+
+    for page_index in range(total_pages):
+        if page_index > 0:
+            c.showPage()
+
+        table_top = draw_page_header()
+        current_y = draw_table_header(table_top)
+
+        start_index = page_index * rows_per_page
+        page_phieus = phieus[
+            start_index:start_index + rows_per_page
+        ]
+
+        # Luôn vẽ đủ 23 dòng giống biểu mẫu.
+        for slot in range(rows_per_page):
+            phieu = None
+
+            if slot < len(page_phieus):
+                phieu = page_phieus[slot]
+
+            stt = start_index + slot + 1
+
+            current_y = draw_data_row(
+                current_y,
+                stt,
+                phieu,
+            )
+
+        is_last_page = page_index == total_pages - 1
+
+        if is_last_page:
+            draw_last_page_signature()
+
+        # Mã biểu mẫu
+        c.setFont(font, 8)
+        c.drawString(
+            left_margin,
+            8 * mm,
+            "Mẫu CT.03",
+        )
+
+        # Số trang
+        c.drawCentredString(
+            page_width / 2,
+            8 * mm,
+            f"Trang {page_index + 1}/{total_pages}",
+        )
+
+    c.save()
+    buffer.seek(0)
+
+    filename = (
+        f"phieu_cham_thi_so_{lan_cham}"
+        f"_phien_{pt.pk}.pdf"
+    )
+
+    return FileResponse(
+        buffer,
+        filename=filename,
+        content_type="application/pdf",
+    )
 
 
 @login_required
 def cham_diem_doi_chieu_phien(request, phien_thi_id):
-    if not (is_admin_manager(request.user) or in_groups(request.user, ["giam_khao_2", "truong_hoi_dong", "can_bo_cham_diem"])):
+    if not (is_admin_manager(request.user) or in_groups(request.user, ["giam_khao", "truong_hoi_dong"])):
         return HttpResponseForbidden("Bạn không có quyền đối chiếu điểm.")
     pt = get_object_or_404(PhienThi.objects.select_related("lop", "mon"), pk=phien_thi_id)
     if not is_lan_full(pt, 2):
@@ -432,7 +1855,7 @@ def cham_diem_doi_chieu_phien(request, phien_thi_id):
 @login_required
 def cham_diem_xu_ly_lech(request, bai_cham_id):
     bai = get_object_or_404(ChamDiemBaiThi.objects.select_related("phien_thi", "phien_thi__lop", "phien_thi__mon", "token"), pk=bai_cham_id)
-    if not (is_admin_manager(request.user) or in_groups(request.user, ["truong_hoi_dong", "giam_khao_1", "giam_khao_2"])):
+    if not (is_admin_manager(request.user) or in_groups(request.user, ["truong_hoi_dong", "giam_khao"])):
         return HttpResponseForbidden("Bạn không có quyền xử lý lệch điểm.")
     phieu1 = phieu_for_bai(bai, 1); phieu2 = phieu_for_bai(bai, 2)
     if not phieu1 or not phieu2:
@@ -459,7 +1882,7 @@ def cham_diem_xu_ly_lech(request, bai_cham_id):
 
 @login_required
 def xuat_bang_diem_tong_hop_cuoi(request, phien_thi_id):
-    if not (is_admin_manager(request.user) or in_groups(request.user, ["truong_hoi_dong", "can_bo_cham_diem"])):
+    if not (is_admin_manager(request.user) or in_groups(request.user, ["truong_hoi_dong", "giam_khao"])):
         return HttpResponseForbidden("Bạn không có quyền xuất bảng điểm.")
     pt = get_object_or_404(PhienThi, pk=phien_thi_id)
     unfinished = ChamDiemBaiThi.objects.filter(phien_thi=pt, gan_token__trang_thai__in=COLLECTED_ASSIGN_STATUSES, doi_chieu_done=False).count()
@@ -470,10 +1893,11 @@ def xuat_bang_diem_tong_hop_cuoi(request, phien_thi_id):
     messages.success(request, "Đã xuất bản điểm tổng hợp cuối cùng.")
     return redirect("bang_diem_lop")
 
+
 @login_required
 def cham_diem_tong_hop_man_hinh(request):
     """Trang xem điểm tổng hợp trực tiếp trên màn hình, không cần quét QR trước."""
-    if not (is_admin_manager(request.user) or in_groups(request.user, ["giam_khao_1", "giam_khao_2", "truong_hoi_dong", "can_bo_cham_diem"])):
+    if not (is_admin_manager(request.user) or in_groups(request.user, ["giam_khao", "truong_hoi_dong"])):
         return HttpResponseForbidden("Bạn không có quyền xem điểm tổng hợp.")
 
     q = (request.GET.get("q") or "").strip()

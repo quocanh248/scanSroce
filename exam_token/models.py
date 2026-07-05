@@ -325,6 +325,14 @@ class PhieuCham(models.Model):
         on_delete=models.CASCADE,
         related_name="phieu_cham",
     )
+    cau_hinh = models.ForeignKey(
+        "CauHinhChamThi",
+        db_column="cau_hinh_id",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="phieu_cham",
+    )
     lan_cham = models.PositiveSmallIntegerField(choices=LAN_CHAM_CHOICES)
     nguoi_cham = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -412,11 +420,40 @@ class DoiChieuChamDiem(models.Model):
         ordering = ["-created_at"]
 
 class CauHinhChamThi(models.Model):
-    phien_thi = models.ForeignKey("PhienThi", on_delete=models.CASCADE, related_name="cau_hinh_cham_thi")
-    lan_cham = models.PositiveSmallIntegerField()  # 1 hoặc 2
+    LAN_CHAM_CHOICES = [
+        (1, "Giám khảo 1"),
+        (2, "Giám khảo 2"),
+    ]
+
+    phien_thi = models.ForeignKey(
+        "PhienThi",
+        on_delete=models.CASCADE,
+        related_name="cau_hinh_cham_thi",
+    )
+    lan_cham = models.PositiveSmallIntegerField(choices=LAN_CHAM_CHOICES)
     ten_can_bo_cham = models.CharField(max_length=255)
     so_cau = models.PositiveSmallIntegerField(default=2)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="cau_hinh_cham_thi_created")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cau_hinh_cham_thi_created",
+    )
+
+    # Một lượt GK1/GK2 có thể có nhiều ca chấm nối tiếp nhau.
+    # Phiên đang sử dụng trên trình duyệt được lưu bằng ID trong session Django.
+    is_active = models.BooleanField(default=True)
+    ended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cau_hinh_cham_thi_ended",
+    )
+    ended_at = models.DateTimeField(null=True, blank=True)
+    ghi_chu_ket_thuc = models.TextField(blank=True, null=True)
+
     is_completed = models.BooleanField(default=False)
     completed_at = models.DateTimeField(null=True, blank=True)
     is_locked = models.BooleanField(default=False)
@@ -426,7 +463,20 @@ class CauHinhChamThi(models.Model):
 
     class Meta:
         db_table = "cau_hinh_cham_thi"
-        unique_together = ("phien_thi", "lan_cham")
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["phien_thi", "lan_cham", "is_active"],
+                name="idx_ch_config_phase_active",
+            ),
+            models.Index(fields=["created_by"], name="idx_ch_config_creator"),
+            models.Index(fields=["ended_by"], name="idx_ch_config_ender"),
+        ]
 
     def __str__(self):
-        return f"{self.phien_thi_id} - lần {self.lan_cham} - {self.ten_can_bo_cham}"
+        status = "đang chấm" if self.is_active else "đã kết thúc"
+        return (
+            f"{self.phien_thi_id} - GK{self.lan_cham} - "
+            f"{self.ten_can_bo_cham} - {status}"
+        )
+

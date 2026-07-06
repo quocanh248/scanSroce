@@ -56,6 +56,13 @@
         <a href="{% url 'cham_diem_tong_hop_can_bo' 2 selected_pt.id %}" class="rounded-xl border px-4 py-2 text-sm font-bold text-slate-700">Phiếu CBCT 2</a>
         {% endif %}
         {% if can_open_compare %}
+        <a
+            href="{% url 'bang_diem_lop_pdf' %}?phien_thi={{ selected_pt.id }}"
+            target="_blank"
+            class="inline-flex items-center rounded-xl bg-red-700 px-4 py-2 text-sm font-bold text-white hover:bg-red-800"
+          >
+            Xuất phiếu
+        </a>
         <a href="{% url 'cham_diem_doi_chieu_phien' selected_pt.id %}" class="rounded-xl bg-purple-700 px-4 py-2 text-sm font-bold text-white">Đối chiếu toàn phiên</a>
         {% endif %}
       </div>

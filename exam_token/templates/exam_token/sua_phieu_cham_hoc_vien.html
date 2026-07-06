@@ -1,0 +1,314 @@
+{% extends "exam_token/base.html" %}
+{% block title %}Sửa phiếu chấm{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-6xl space-y-5">
+  <div class="rounded-2xl bg-white p-5 shadow-soft">
+    <div class="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+      <div>
+        <h1 class="text-2xl font-black text-slate-900">
+          Sửa phiếu chấm của học viên
+        </h1>
+        <p class="mt-1 text-sm text-slate-500">
+          {{ hoc_vien.ho_ten }} · SBD {{ hoc_vien.so_bao_danh|default:"-" }}
+          · {{ bai.phien_thi.lop.ten_lop }}
+          · {{ bai.phien_thi.mon.ten_mon }}
+        </p>
+      </div>
+
+      <a
+        href="{% url 'bang_diem_lop' %}?phien_thi={{ bai.phien_thi_id }}"
+        class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
+      >
+        Quay lại bảng điểm
+      </a>
+    </div>
+
+    <div class="mt-4 grid grid-cols-1 gap-3 text-sm md:grid-cols-4">
+      <div class="rounded-xl bg-slate-50 p-3">
+        <div class="text-slate-500">Mã học viên</div>
+        <div class="font-black">{{ hoc_vien.ma_hoc_vien }}</div>
+      </div>
+      <div class="rounded-xl bg-slate-50 p-3">
+        <div class="text-slate-500">Lớp</div>
+        <div class="font-black">{{ bai.phien_thi.lop.ten_lop }}</div>
+      </div>
+      <div class="rounded-xl bg-slate-50 p-3">
+        <div class="text-slate-500">Môn</div>
+        <div class="font-black">{{ bai.phien_thi.mon.ten_mon }}</div>
+      </div>
+      <div class="rounded-xl bg-slate-50 p-3">
+        <div class="text-slate-500">Điểm hiện tại</div>
+        <div class="font-black text-blue-800">
+          {{ bai.diem_chinh_thuc|default:"Chưa có" }}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% if phieu3 %}
+    <div class="rounded-2xl border border-red-200 bg-red-50 p-5">
+      <h2 class="font-black text-red-800">
+        Học viên đang có phiếu chấm lần 3
+      </h2>
+      <p class="mt-1 text-sm text-red-700">
+        Khi lưu điểm mới, phiếu lần 3 sẽ chuyển sang trạng thái
+        <b>Hủy</b>. Hệ thống sẽ đối chiếu lại từ phiếu 1 và phiếu 2 vừa sửa.
+      </p>
+    </div>
+  {% endif %}
+
+  <form method="post" class="space-y-5" data-edit-two-sheets-form>
+    {% csrf_token %}
+
+    <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <section class="rounded-2xl bg-white p-5 shadow-soft">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xl font-black text-slate-900">Phiếu chấm 1</h2>
+            <p class="text-sm text-slate-500">
+              Người chấm: {{ phieu1.ten_can_bo_cham|default:phieu1.nguoi_cham }}
+            </p>
+          </div>
+          <div class="rounded-xl bg-blue-50 px-4 py-2 font-black text-blue-900">
+            Tổng: <span data-sheet-total="1">0</span>
+          </div>
+        </div>
+
+        <div class="mt-4 space-y-3">
+          {% for row in score_rows %}
+            <div class="rounded-xl border p-4">
+              <label class="mb-2 block font-bold">Câu {{ row.cau_so }}</label>
+              <div class="flex items-center gap-3">
+                <input
+                  name="gk1_diem_{{ row.cau_so }}"
+                  value="{{ row.gk1 }}"
+                  data-sheet="1"
+                  data-question="{{ row.cau_so }}"
+                  class="score-edit-input w-full rounded-xl border px-3 py-2 text-center text-xl font-black"
+                  autocomplete="off"
+                  inputmode="decimal"
+                  required
+                >
+                <div
+                  class="min-w-[74px] rounded-xl bg-slate-100 px-3 py-2 text-center font-black text-blue-800"
+                  data-preview="1-{{ row.cau_so }}"
+                >
+                  0
+                </div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+
+        <div class="mt-4">
+          <label class="mb-1 block text-sm font-bold">Ghi chú phiếu 1</label>
+          <textarea
+            name="ghi_chu_gk1"
+            rows="3"
+            class="w-full rounded-xl border px-3 py-2"
+          >{{ phieu1.ghi_chu|default:"" }}</textarea>
+        </div>
+      </section>
+
+      <section class="rounded-2xl bg-white p-5 shadow-soft">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xl font-black text-slate-900">Phiếu chấm 2</h2>
+            <p class="text-sm text-slate-500">
+              Người chấm: {{ phieu2.ten_can_bo_cham|default:phieu2.nguoi_cham }}
+            </p>
+          </div>
+          <div class="rounded-xl bg-emerald-50 px-4 py-2 font-black text-emerald-900">
+            Tổng: <span data-sheet-total="2">0</span>
+          </div>
+        </div>
+
+        <div class="mt-4 space-y-3">
+          {% for row in score_rows %}
+            <div class="rounded-xl border p-4">
+              <label class="mb-2 block font-bold">Câu {{ row.cau_so }}</label>
+              <div class="flex items-center gap-3">
+                <input
+                  name="gk2_diem_{{ row.cau_so }}"
+                  value="{{ row.gk2 }}"
+                  data-sheet="2"
+                  data-question="{{ row.cau_so }}"
+                  class="score-edit-input w-full rounded-xl border px-3 py-2 text-center text-xl font-black"
+                  autocomplete="off"
+                  inputmode="decimal"
+                  required
+                >
+                <div
+                  class="min-w-[74px] rounded-xl bg-slate-100 px-3 py-2 text-center font-black text-emerald-800"
+                  data-preview="2-{{ row.cau_so }}"
+                >
+                  0
+                </div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+
+        <div class="mt-4">
+          <label class="mb-1 block text-sm font-bold">Ghi chú phiếu 2</label>
+          <textarea
+            name="ghi_chu_gk2"
+            rows="3"
+            class="w-full rounded-xl border px-3 py-2"
+          >{{ phieu2.ghi_chu|default:"" }}</textarea>
+        </div>
+      </section>
+    </div>
+
+    <div class="rounded-2xl bg-white p-5 shadow-soft">
+      <label class="mb-1 block font-black text-red-700">
+        Lý do sửa điểm
+      </label>
+      <textarea
+        name="ly_do_sua"
+        rows="3"
+        required
+        class="w-full rounded-xl border border-red-200 px-3 py-2"
+        placeholder="Bắt buộc nhập lý do sửa điểm"
+      ></textarea>
+
+      <div class="mt-4 flex flex-col justify-between gap-3 md:flex-row md:items-center">
+        <div
+          id="scoreEditError"
+          class="hidden rounded-xl bg-red-50 px-4 py-2 text-sm font-bold text-red-700"
+        ></div>
+
+        <div class="flex justify-end gap-3">
+          <a
+            href="{% url 'bang_diem_lop' %}?phien_thi={{ bai.phien_thi_id }}"
+            class="rounded-xl border px-5 py-2 font-bold text-slate-700"
+          >
+            Hủy
+          </a>
+          <button
+            type="submit"
+            id="saveScoreEditButton"
+            class="rounded-xl bg-blue-700 px-5 py-2 font-black text-white hover:bg-blue-800 disabled:bg-slate-300"
+          >
+            Lưu hai phiếu và đối chiếu lại
+          </button>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const form = document.querySelector("[data-edit-two-sheets-form]");
+  if (!form) return;
+
+  const inputs = Array.from(form.querySelectorAll(".score-edit-input"));
+  const errorBox = document.getElementById("scoreEditError");
+  const submitButton = document.getElementById("saveScoreEditButton");
+
+  function parseSmartScore(rawValue) {
+    let raw = String(rawValue || "").trim().replace(",", ".");
+
+    if (!raw) return NaN;
+
+    let score;
+    if (raw.includes(".")) {
+      score = Number(raw);
+    } else if (raw === "10" || raw === "100") {
+      score = 10;
+    } else if (raw.length === 1) {
+      score = Number(raw);
+    } else if (raw.length === 2) {
+      score = Number(raw) / 10;
+    } else if (raw.length === 3) {
+      score = Number(raw) / 100;
+    } else {
+      return NaN;
+    }
+
+    if (!Number.isFinite(score) || score < 0 || score > 10) {
+      return NaN;
+    }
+
+    return Math.round(score * 100) / 100;
+  }
+
+  function formatScore(score) {
+    if (!Number.isFinite(score)) return "Lỗi";
+    return String(Number(score.toFixed(2)));
+  }
+
+  function updateTotals() {
+    let hasError = false;
+
+    ["1", "2"].forEach(function (sheet) {
+      let total = 0;
+
+      inputs
+        .filter((input) => input.dataset.sheet === sheet)
+        .forEach(function (input) {
+          const score = parseSmartScore(input.value);
+          const preview = document.querySelector(
+            `[data-preview="${sheet}-${input.dataset.question}"]`
+          );
+
+          if (!Number.isFinite(score)) {
+            hasError = true;
+            if (preview) preview.textContent = "Lỗi";
+            return;
+          }
+
+          total += score;
+          if (preview) preview.textContent = formatScore(score);
+        });
+
+      total = Math.round(total * 100) / 100;
+
+      const totalElement = document.querySelector(
+        `[data-sheet-total="${sheet}"]`
+      );
+      if (totalElement) totalElement.textContent = formatScore(total);
+
+      if (total > 10) {
+        hasError = true;
+      }
+    });
+
+    errorBox.textContent = hasError
+      ? "Có điểm không hợp lệ hoặc tổng điểm của một phiếu vượt quá 10."
+      : "";
+    errorBox.classList.toggle("hidden", !hasError);
+    submitButton.disabled = hasError;
+  }
+
+  inputs.forEach(function (input, index) {
+    input.addEventListener("input", updateTotals);
+
+    input.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter") return;
+
+      event.preventDefault();
+      const nextInput = inputs[index + 1];
+
+      if (nextInput) {
+        nextInput.focus();
+        nextInput.select();
+      } else if (!submitButton.disabled) {
+        submitButton.focus();
+      }
+    });
+  });
+
+  form.addEventListener("submit", function (event) {
+    updateTotals();
+    if (submitButton.disabled) {
+      event.preventDefault();
+    }
+  });
+
+  updateTotals();
+});
+</script>
+{% endblock %}

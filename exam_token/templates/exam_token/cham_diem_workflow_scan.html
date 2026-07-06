@@ -353,6 +353,38 @@
       {% endif %}
     </div>
   {% endif %}
+  
+  {% if is_edit_waiting_scan and edit_phien_thi %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-5">
+      <h2 class="text-lg font-black text-amber-900">
+        Chế độ sửa điểm lượt {{ edit_request.lan_cham }}
+      </h2>
+
+      <p class="mt-2 text-sm text-amber-800">
+        Lớp:
+        <b>{{ edit_phien_thi.lop.ten_lop }}</b>
+        · Môn:
+        <b>{{ edit_phien_thi.mon.ten_mon }}</b>
+      </p>
+
+      <p class="mt-2 text-sm font-bold text-red-700">
+        Quét lại QR của bài cần sửa. Hệ thống sẽ tự tìm phiếu cũ
+        của lượt {{ edit_request.lan_cham }} và nạp điểm lên form.
+      </p>
+
+      <form method="post" class="mt-3">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="cancel_edit">
+
+        <button
+          type="submit"
+          class="rounded-xl border border-amber-300 bg-white px-4 py-2 text-sm font-bold text-amber-800"
+        >
+          Hủy sửa điểm
+        </button>
+      </form>
+    </div>
+  {% endif %}
 
   {% if not pending_config and not scoring and not need_confirm_switch and not all_scoring_completed %}
     <div class="rounded-2xl bg-white p-5 shadow-soft">
@@ -415,12 +447,22 @@
         <input type="hidden" name="action" value="end_config">
         <div>
           <label class="mb-1 block font-bold">Ghi chú kết thúc</label>
-          <textarea
+          <select
+            name="ghi_chu_ket_thuc"
+            id="lyDoKetThuc"
+            class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-4 py-3"
+            required
+          >            
+            <option value="cham_hoan_tat">Chấm hoàn tất</option>
+            <option value="ban_viec">Bận việc</option>
+            <option value="khac">Khác</option>
+          </select>
+          <!-- <textarea
             name="ghi_chu_ket_thuc"
             rows="3"
             class="w-full rounded-xl border px-3 py-2"
             placeholder="Ví dụ: Có công việc đột xuất, bàn giao cán bộ khác chấm tiếp"
-          ></textarea>
+          ></textarea> -->
         </div>
         <div class="flex justify-end gap-3">
           <button

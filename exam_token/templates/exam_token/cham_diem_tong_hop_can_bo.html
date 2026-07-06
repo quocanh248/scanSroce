@@ -13,7 +13,21 @@
       <div class="rounded-xl bg-slate-50 p-4"><div class="text-sm text-slate-500">Trạng thái</div><div class="font-black">{% if config.is_locked %}Đã khóa{% elif is_full %}Đã đủ bài{% else %}Đang chấm{% endif %}</div></div>
     </div>
     <div class="mt-4 flex flex-wrap gap-3">
-      {% if lan_cham == 1 %}<a href="{% url 'cham_diem_gk1' %}?mode=edit" class="rounded-xl border px-4 py-2 font-bold text-slate-700">Sửa điểm nhập</a>{% else %}<a href="{% url 'cham_diem_gk2' %}?mode=edit" class="rounded-xl border px-4 py-2 font-bold text-slate-700">Sửa điểm nhập</a>{% endif %}
+      <form
+        method="post"
+        action="{% url 'bat_dau_sua_phieu_tong_hop' %}"
+        >
+        {% csrf_token %}
+        <input type="hidden" name="phien_thi_id" value="{{ pt.id }}">
+        <input type="hidden" name="lan_cham" value="{{ lan_cham }}">
+
+        <button
+          type="submit"
+          class="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 font-bold text-amber-800 hover:bg-amber-100"
+        >
+          Sửa điểm nhập
+        </button>
+      </form>
       <a target="_blank" href="{% url 'phieu_cham_can_bo_pdf' lan_cham pt.id %}" class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 font-bold text-emerald-700">In phiếu chấm</a>
       <form method="post">{% csrf_token %}<input type="hidden" name="action" value="finish"><button class="rounded-xl bg-blue-700 px-4 py-2 font-bold text-white" onclick="return confirm('Hoàn thành việc nhập điểm và khóa các phiếu đã nhập?')">Hoàn thành việc nhập điểm</button></form>
       {% if can_compare %}<a href="{% url 'cham_diem_doi_chieu_phien' pt.id %}" class="rounded-xl bg-purple-700 px-4 py-2 font-bold text-white">Xem danh sách điểm tổng hợp</a>{% endif %}

@@ -186,7 +186,7 @@
     }
 
     document.addEventListener("keydown", function (event) {
-      if (event.key !== "F6") {
+      if (event.key !== "F2") {
         return;
       }
 

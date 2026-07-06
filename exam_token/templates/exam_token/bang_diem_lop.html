@@ -81,6 +81,7 @@
             <th class="px-4 py-3">Ghi chú</th>
             <th class="px-4 py-3">Trạng thái</th>
             <th class="px-3 py-2 text-left">Người chấm</th>
+            <th class="px-4 py-3 text-center">Thao tác</th>
           </tr>
         </thead>
         <tbody class="divide-y">
@@ -99,15 +100,38 @@
               <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">{{ r.trang_thai }}</span>
             </td>
             <td class="px-3 py-2">
-                {{ r.nguoi_cham|default:"-" }}
-                {% if r.lan_cham %}
-                    <div class="text-xs text-slate-500">Phiếu lần {{ r.lan_cham }}</div>
-                {% endif %}
+              {{ r.nguoi_cham|default:"-" }}
+              {% if r.lan_cham %}
+                <div class="text-xs text-slate-500">Phiếu lần {{ r.lan_cham }}</div>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 text-center">
+              {% if r.can_edit_scores %}
+                <a
+                  href="{% url 'sua_phieu_cham_hoc_vien' r.bai_id %}"
+                  class="inline-flex rounded-xl bg-amber-600 px-4 py-2 text-xs font-black text-white hover:bg-amber-700"
+                >
+                  Sửa điểm
+                </a>
+                <!-- <div class="mt-2 text-xs text-slate-500">
+                  Sửa phiếu 1 và phiếu 2
+                </div>
+
+                {% if r.has_phieu3 %}
+                  <div class="mt-1 text-xs font-bold text-red-600">
+                    Có phiếu 3 — sẽ hủy khi lưu
+                  </div>
+                {% endif %} -->
+              {% else %}
+                <span class="text-xs font-bold text-slate-400">
+                  Chưa đủ 2 phiếu
+                </span>
+              {% endif %}
             </td>
           </tr>
           {% empty %}
           <tr>
-            <td colspan="{{ cau_range|length|add:8 }}" class="py-12 text-center text-slate-500">
+            <td colspan="{{ cau_range|length|add:9 }}" class="py-12 text-center text-slate-500">
               Chưa có dữ liệu điểm cho phiên thi này.
             </td>
           </tr>

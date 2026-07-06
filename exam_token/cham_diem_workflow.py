@@ -13,6 +13,8 @@ from django.utils import timezone
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
+from django.urls import reverse
+from django.views.decorators.http import require_POST
 
 from .constants import ASSIGN_CANCELED
 from .models import (
@@ -546,18 +548,40 @@ def create_scoring_config(request, gan):
 
         active_config = (
             CauHinhChamThi.objects
+            .select_related("created_by")
             .filter(
                 phien_thi=phien_thi,
                 is_active=True,
+                is_locked=False,
             )
             .order_by("-created_at", "-id")
             .first()
         )
+
         if active_config:
+            # Chính cán bộ cũ quay lại sau khi reload:
+            # dùng lại cấu hình cũ thay vì tạo ca mới.
+            if active_config.created_by_id == request.user.id:
+                set_current_scoring_config(
+                    request,
+                    active_config,
+                )
+
+                messages.info(
+                    request,
+                    (
+                        f"Đã khôi phục ca chấm GK{active_config.lan_cham} "
+                        f"của {active_config.ten_can_bo_cham}."
+                    ),
+                )
+
+                return active_config
+
             raise ValueError(
                 f"Đang có ca chấm GK{active_config.lan_cham} hoạt động của "
                 f"{active_config.ten_can_bo_cham}. "
-                "Cán bộ đó cần kết thúc phiên chấm trước khi bàn giao."
+                "Cán bộ đó cần bấm “Kết thúc phiên chấm” "
+                "trước khi bàn giao cho cán bộ khác."
             )
 
         fixed_so_cau = get_fixed_question_count(phien_thi)
@@ -675,6 +699,20 @@ def render_scan(request, **context):
     else:
         context.setdefault("has_phieu_cham", False)
 
+    edit_request = get_edit_request(request)
+    context["edit_request"] = edit_request
+    context["is_edit_waiting_scan"] = bool(
+        edit_request and not context.get("scoring")
+    )
+
+    if edit_request:
+        context["edit_phien_thi"] = (
+            PhienThi.objects
+            .select_related("lop", "mon")
+            .filter(pk=edit_request["phien_thi_id"])
+            .first()
+        )
+
     return render(
         request,
         "exam_token/cham_diem_workflow_scan.html",
@@ -731,7 +769,7 @@ def render_pending_config(request, gan, qr_text):
         selected_lan = 2 if allow_lan2 else suggested_lan
     elif selected_lan == 2 and not allow_lan2:
         selected_lan = 1 if allow_lan1 else suggested_lan
-
+    
     return render_scan(
         request,
         pending_config=True,
@@ -750,33 +788,71 @@ def render_pending_config(request, gan, qr_text):
     )
 
 
-def render_scoring_form(request, gan, config, qr_text):
+def render_scoring_form(
+    request,
+    gan,
+    config,
+    qr_text,
+    force_mode=None,
+):
     phien_thi = gan.phien_thi
 
     if config.phien_thi_id != phien_thi.pk:
-        raise ValueError("Bài thi không thuộc phiên chấm hiện tại.")
+        raise ValueError(
+            "Bài thi không thuộc phiên chấm hiện tại."
+        )
 
     if int(config.lan_cham) == 2:
         check_lan2_allowed(phien_thi)
 
     bai = get_or_create_bai_cham_by_student(gan)
-    existing = phieu_for_bai(bai, config.lan_cham)
-    mode = request.POST.get("mode") or request.GET.get("mode") or ""
+    existing = phieu_for_bai(
+        bai,
+        config.lan_cham,
+    )
+
+    mode = (
+        force_mode
+        or request.POST.get("mode")
+        or request.GET.get("mode")
+        or ""
+    ).strip()
 
     if existing and mode != "edit":
-        messages.error(request, "Bài thi này đã được chấm. Vui lòng quét bài khác.")
-        return render_scan(request, config=config)
-
-    if existing and existing.is_locked and not is_admin_manager(request.user):
         messages.error(
             request,
-            "Phiếu chấm đã khóa. Muốn sửa điểm cần tài khoản admin Phòng Khảo thí.",
+            "Bài thi này đã được chấm. Vui lòng quét bài khác.",
         )
-        return render_scan(request, config=config)
+        return render_scan(
+            request,
+            config=config,
+        )
 
-    phieu_gk1 = phieu_for_bai(bai, 1) if int(config.lan_cham) == 2 else None
+    if (
+        existing
+        and existing.is_locked
+        and not is_admin_manager(request.user)
+    ):
+        messages.error(
+            request,
+            "Phiếu chấm đã khóa. "
+            "Muốn sửa điểm cần tài khoản admin hoặc quản lý thi.",
+        )
+        return render_scan(
+            request,
+            config=config,
+        )
+
+    phieu_gk1 = (
+        phieu_for_bai(bai, 1)
+        if int(config.lan_cham) == 2
+        else None
+    )
+
     if int(config.lan_cham) == 2 and not phieu_gk1:
-        raise ValueError("Bài thi này chưa có phiếu GK1 nên chưa thể chấm GK2.")
+        raise ValueError(
+            "Bài thi này chưa có phiếu GK1 nên chưa thể chấm GK2."
+        )
 
     return render_scan(
         request,
@@ -788,21 +864,118 @@ def render_scoring_form(request, gan, config, qr_text):
         bai_cham=bai,
         gan=gan,
         qr_link=qr_text,
-        score_rows=score_rows(config.so_cau, existing),
+        score_rows=score_rows(
+            config.so_cau,
+            existing,
+        ),
         existing_phieu=existing,
         phieu_gk1=phieu_gk1,
-        phieu_gk1_rows=score_rows(config.so_cau, phieu_gk1),
+        phieu_gk1_rows=score_rows(
+            config.so_cau,
+            phieu_gk1,
+        ),
         mode=mode,
     )
 
 
-def handle_scan(request, allow_switch=False):
-    qr_text = request.POST.get("qr_link", "").strip()
+def handle_scan(
+    request,
+    allow_switch=False,
+):
+    qr_text = request.POST.get(
+        "qr_link",
+        "",
+    ).strip()
+
     gan = find_gan_token_by_qr(qr_text)
     phien_thi = gan.phien_thi
-    config = get_current_scoring_config(request)
 
-    if config and config.phien_thi_id != phien_thi.pk:
+    edit_request = get_edit_request(request)
+
+    # Đang ở chế độ sửa từ phiếu tổng hợp.
+    if edit_request:
+        if (
+            phien_thi.pk
+            != edit_request["phien_thi_id"]
+        ):
+            raise ValueError(
+                "QR vừa quét không thuộc phiên thi đang sửa."
+            )
+
+        lan_cham = int(
+            edit_request["lan_cham"]
+        )
+
+        bai = get_or_create_bai_cham_by_student(
+            gan
+        )
+
+        phieu = phieu_for_bai(
+            bai,
+            lan_cham,
+        )
+
+        if not phieu:
+            raise ValueError(
+                f"Bài vừa quét chưa có phiếu chấm lần {lan_cham}."
+            )
+
+        if (
+            phieu.is_locked
+            and not is_admin_manager(request.user)
+        ):
+            raise ValueError(
+                "Phiếu đã khóa. "
+                "Chỉ admin hoặc quản lý thi được sửa."
+            )
+
+        config = (
+            phieu.cau_hinh
+            or get_config(
+                phien_thi,
+                lan_cham,
+            )
+        )
+
+        if not config:
+            raise ValueError(
+                "Không tìm thấy cấu hình của phiếu cần sửa."
+            )
+
+        return render_scoring_form(
+            request=request,
+            gan=gan,
+            config=config,
+            qr_text=qr_text,
+            force_mode="edit",
+        )
+
+    # Logic chấm bình thường giữ nguyên.
+    config = get_current_scoring_config(
+        request
+    )
+
+    if not config:
+        config = restore_own_active_scoring_config(
+            request,
+            phien_thi,
+        )
+
+        if config:
+            messages.info(
+                request,
+                (
+                    f"Đã khôi phục ca chấm "
+                    f"GK{config.lan_cham} của "
+                    f"{config.ten_can_bo_cham}."
+                ),
+            )
+
+    if (
+        config
+        and config.phien_thi_id
+        != phien_thi.pk
+    ):
         if not allow_switch:
             return render_scan(
                 request,
@@ -816,15 +989,27 @@ def handle_scan(request, allow_switch=False):
         end_scoring_config(
             request,
             config,
-            note="Tự động kết thúc do chuyển sang phiên thi khác.",
+            note=(
+                "Tự động kết thúc do chuyển "
+                "sang phiên thi khác."
+            ),
         )
+
         config = None
 
     if not config:
-        return render_pending_config(request, gan, qr_text)
+        return render_pending_config(
+            request,
+            gan,
+            qr_text,
+        )
 
-    return render_scoring_form(request, gan, config, qr_text)
-
+    return render_scoring_form(
+        request,
+        gan,
+        config,
+        qr_text,
+    )
 
 @login_required
 def cham_thi(request):
@@ -856,29 +1041,129 @@ def cham_thi(request):
                 return render_scoring_form(request, gan, config, qr_text)
 
             if action == "submit_score":
-                config = get_current_scoring_config(request)
-                if not config:
-                    raise ValueError(
-                        "Phiên chấm đã kết thúc hoặc chưa được cấu hình. Vui lòng quét lại QR."
+                qr_text = request.POST.get(
+                    "qr_link",
+                    "",
+                ).strip()
+
+                gan = find_gan_token_by_qr(
+                    qr_text
+                )
+
+                bai = get_or_create_bai_cham_by_student(
+                    gan
+                )
+
+                mode = request.POST.get(
+                    "mode",
+                    "",
+                ).strip()
+
+                # Lưu phiếu ở chế độ sửa.
+                if mode == "edit":
+                    edit_request = get_edit_request(
+                        request
                     )
 
-                qr_text = request.POST.get("qr_link", "").strip()
-                gan = find_gan_token_by_qr(qr_text)
-                if gan.phien_thi_id != config.phien_thi_id:
-                    raise ValueError("Bài thi không thuộc phiên chấm hiện tại.")
+                    if not edit_request:
+                        raise ValueError(
+                            "Chế độ sửa điểm đã hết hiệu lực. "
+                            "Vui lòng quay lại phiếu tổng hợp."
+                        )
+
+                    if (
+                        gan.phien_thi_id
+                        != edit_request["phien_thi_id"]
+                    ):
+                        raise ValueError(
+                            "Bài vừa quét không thuộc phiên thi đang sửa."
+                        )
+
+                    lan_cham = int(
+                        edit_request["lan_cham"]
+                    )
+
+                    phieu = phieu_for_bai(
+                        bai,
+                        lan_cham,
+                    )
+
+                    if not phieu:
+                        raise ValueError(
+                            f"Không tìm thấy phiếu chấm lần {lan_cham}."
+                        )
+
+                    config = (
+                        phieu.cau_hinh
+                        or get_config(
+                            bai.phien_thi,
+                            lan_cham,
+                        )
+                    )
+
+                    if not config:
+                        raise ValueError(
+                            "Không tìm thấy cấu hình phiếu chấm."
+                        )
+
+                    save_or_update_phieu(
+                        request=request,
+                        bai=bai,
+                        cfg=config,
+                        edit=True,
+                    )
+
+                    clear_edit_request(request)
+
+                    messages.success(
+                        request,
+                        f"Đã sửa phiếu chấm lần {lan_cham}.",
+                    )
+
+                    return redirect(
+                        "cham_diem_tong_hop_can_bo",
+                        lan_cham=lan_cham,
+                        phien_thi_id=bai.phien_thi_id,
+                    )
+
+                # Lưu phiếu chấm mới.
+                config = get_current_scoring_config(
+                    request
+                )
+
+                if not config:
+                    raise ValueError(
+                        "Phiên chấm đã kết thúc hoặc chưa được cấu hình. "
+                        "Vui lòng quét lại QR."
+                    )
+
+                if (
+                    gan.phien_thi_id
+                    != config.phien_thi_id
+                ):
+                    raise ValueError(
+                        "Bài thi không thuộc phiên chấm hiện tại."
+                    )
 
                 if int(config.lan_cham) == 2:
-                    check_lan2_allowed(gan.phien_thi)
+                    check_lan2_allowed(
+                        gan.phien_thi
+                    )
 
-                bai = get_or_create_bai_cham_by_student(gan)
                 save_or_update_phieu(
                     request=request,
                     bai=bai,
                     cfg=config,
-                    edit=(request.POST.get("mode", "").strip() == "edit"),
+                    edit=False,
                 )
-                messages.success(request, "Đã lưu phiếu chấm.")
+
+                messages.success(
+                    request,
+                    "Đã lưu phiếu chấm.",
+                )
+
                 return redirect("cham_thi")
+
 
             if action == "end_config":
                 config = get_current_scoring_config(request)
@@ -891,6 +1176,21 @@ def cham_thi(request):
                     request,
                     f"Đã kết thúc phiên chấm. Tiến độ hiện tại: {scored}/{required} thí sinh.",
                 )
+                return redirect("cham_thi")
+            
+            if action == "cancel_edit":
+                edit_request = get_edit_request(request)
+                clear_edit_request(request)
+
+                messages.info(request, "Đã hủy chế độ sửa điểm.")
+
+                if edit_request:
+                    return redirect(
+                        "cham_diem_tong_hop_can_bo",
+                        lan_cham=edit_request["lan_cham"],
+                        phien_thi_id=edit_request["phien_thi_id"],
+                    )
+
                 return redirect("cham_thi")
 
             raise ValueError("Thao tác chấm điểm không hợp lệ.")
@@ -2048,3 +2348,612 @@ def cham_diem_tong_hop_man_hinh(request):
         "rows": rows,
         "can_open_compare": can_open_compare,
     })
+
+def _collect_sheet_scores_from_post(request, prefix, so_cau):
+    rows = []
+    total = Decimal("0.00")
+
+    for cau_so in range(1, int(so_cau) + 1):
+        raw_value = request.POST.get(
+            f"{prefix}_diem_{cau_so}",
+            "",
+        )
+
+        if str(raw_value or "").strip() == "":
+            raise ValueError(
+                f"Vui lòng nhập điểm phiếu {prefix[-1]} câu {cau_so}."
+            )
+
+        diem = parse_smart_score(raw_value)
+        rows.append((cau_so, diem))
+        total += diem
+
+    total = total.quantize(Decimal("0.01"))
+
+    if total > Decimal("10.00"):
+        raise ValueError(
+            f"Tổng điểm phiếu {prefix[-1]} không được vượt quá 10."
+        )
+
+    return rows, total
+
+
+def _replace_phieu_scores(
+    phieu,
+    rows,
+    total,
+    note,
+):
+    phieu.tong_diem = total
+    phieu.ghi_chu = str(note or "").strip()
+    phieu.submitted_at = timezone.now()
+    phieu.trang_thai = "da_nop"
+
+    phieu.save(
+        update_fields=[
+            "tong_diem",
+            "ghi_chu",
+            "submitted_at",
+            "trang_thai",
+        ]
+    )
+
+    phieu.chi_tiet.all().delete()
+
+    PhieuChamChiTiet.objects.bulk_create(
+        [
+            PhieuChamChiTiet(
+                phieu_cham=phieu,
+                cau_so=cau_so,
+                diem=diem,
+            )
+            for cau_so, diem in rows
+        ]
+    )
+
+
+def _cancel_active_third_sheet(
+    bai,
+    request,
+    reason,
+):
+    now = timezone.now()
+
+    phieu3_list = list(
+        PhieuCham.objects
+        .select_for_update()
+        .filter(
+            bai_cham=bai,
+            lan_cham=3,
+            trang_thai="da_nop",
+        )
+        .order_by("id")
+    )
+
+    for phieu3 in phieu3_list:
+        old_note = str(phieu3.ghi_chu or "").strip()
+        cancel_note = (
+            f"Hủy lúc {timezone.localtime(now):%d/%m/%Y %H:%M} "
+            f"do sửa lại phiếu GK1/GK2. "
+            f"Lý do: {reason}"
+        )
+
+        phieu3.trang_thai = "huy"
+        phieu3.is_locked = True
+        phieu3.locked_at = now
+        phieu3.ghi_chu = (
+            f"{old_note}\n{cancel_note}".strip()
+            if old_note
+            else cancel_note
+        )
+
+        phieu3.save(
+            update_fields=[
+                "trang_thai",
+                "is_locked",
+                "locked_at",
+                "ghi_chu",
+            ]
+        )
+
+    return len(phieu3_list)
+
+
+def _recalculate_bai_from_two_sheets(
+    bai,
+    phieu1,
+    phieu2,
+):
+    scores1 = {
+        int(item.cau_so): item.diem
+        for item in phieu1.chi_tiet.all()
+    }
+    scores2 = {
+        int(item.cau_so): item.diem
+        for item in phieu2.chi_tiet.all()
+    }
+
+    result = classify_score_difference(
+        scores1,
+        scores2,
+        phieu1.tong_diem,
+        phieu2.tong_diem,
+    )
+
+    bai.max_do_lech = result.max_diff
+    bai.do_lech = result.total_diff
+    bai.hinh_thuc_xu_ly = result.action
+    bai.ghi_chu_doi_chieu = result.note
+    bai.published_at = None
+
+    if not result.need_processing:
+        # Trường hợp lệch trong ngưỡng tự động:
+        # lấy điểm của phiếu GK2.
+        bai.diem_chinh_thuc = phieu2.tong_diem
+        bai.diem_xu_ly = phieu2.tong_diem
+        bai.doi_chieu_done = True
+        bai.trang_thai = "hoan_tat"
+    else:
+        # Hai phiếu mới còn lệch:
+        # hủy kết quả cũ và đưa về trạng thái cần xử lý lại.
+        bai.diem_chinh_thuc = None
+        bai.diem_xu_ly = None
+        bai.doi_chieu_done = False
+        bai.trang_thai = "can_cham_thong_nhat"
+
+    bai.save(
+        update_fields=[
+            "max_do_lech",
+            "do_lech",
+            "hinh_thuc_xu_ly",
+            "ghi_chu_doi_chieu",
+            "published_at",
+            "diem_chinh_thuc",
+            "diem_xu_ly",
+            "doi_chieu_done",
+            "trang_thai",
+            "updated_at",
+        ]
+    )
+
+    return result
+
+
+@login_required
+def sua_phieu_cham_hoc_vien(
+    request,
+    bai_cham_id,
+):
+    """
+    Sửa đồng thời phiếu GK1 và GK2 của một học viên.
+
+    Khi lưu:
+    - cập nhật trực tiếp hai phiếu hiện có;
+    - hủy mọi phiếu lần 3 đang hoạt động;
+    - xóa dữ liệu đối chiếu cũ;
+    - chạy lại quy tắc đối chiếu từ hai phiếu mới;
+    - nếu đủ ngưỡng tự động thì lấy điểm GK2;
+    - nếu còn lệch thì đưa bài về trạng thái cần xử lý lại.
+    """
+
+    if not in_groups(
+        request.user,
+        [
+            "giam_khao",
+            "admin",
+            "quan_ly_thi",
+        ],
+    ):
+        return HttpResponseForbidden(
+            "Bạn không có quyền sửa phiếu chấm."
+        )
+
+    bai = get_object_or_404(
+        ChamDiemBaiThi.objects
+        .select_related(
+            "phien_thi",
+            "phien_thi__lop",
+            "phien_thi__mon",
+            "gan_token",
+            "gan_token__hoc_vien",
+        )
+        .prefetch_related(
+            Prefetch(
+                "phieu_cham",
+                queryset=(
+                    PhieuCham.objects
+                    .select_related("nguoi_cham")
+                    .prefetch_related("chi_tiet")
+                    .order_by("lan_cham", "id")
+                ),
+            )
+        ),
+        pk=bai_cham_id,
+    )
+
+    hoc_vien = bai.gan_token.hoc_vien
+
+    phieu1 = phieu_for_bai(bai, 1)
+    phieu2 = phieu_for_bai(bai, 2)
+    phieu3 = phieu_for_bai(bai, 3)
+
+    if not phieu1 or not phieu2:
+        messages.error(
+            request,
+            "Học viên chưa có đủ phiếu chấm 1 và phiếu chấm 2.",
+        )
+        return redirect(
+            f"{reverse('bang_diem_lop')}"
+            f"?phien_thi={bai.phien_thi_id}"
+        )
+
+    so_cau = max(
+        int(phieu1.so_cau or 0),
+        int(phieu2.so_cau or 0),
+        2,
+    )
+
+    scores1 = scores_from_phieu(phieu1)
+    scores2 = scores_from_phieu(phieu2)
+
+    if request.method == "POST":
+        reason = request.POST.get(
+            "ly_do_sua",
+            "",
+        ).strip()
+
+        if not reason:
+            messages.error(
+                request,
+                "Vui lòng nhập lý do sửa điểm.",
+            )
+        else:
+            try:
+                rows1, total1 = _collect_sheet_scores_from_post(
+                    request,
+                    "gk1",
+                    so_cau,
+                )
+                rows2, total2 = _collect_sheet_scores_from_post(
+                    request,
+                    "gk2",
+                    so_cau,
+                )
+
+                old_data = {
+                    "phieu1": {
+                        "id": phieu1.pk,
+                        "tong_diem": str(phieu1.tong_diem),
+                        "scores": {
+                            str(key): str(value)
+                            for key, value in scores1.items()
+                        },
+                    },
+                    "phieu2": {
+                        "id": phieu2.pk,
+                        "tong_diem": str(phieu2.tong_diem),
+                        "scores": {
+                            str(key): str(value)
+                            for key, value in scores2.items()
+                        },
+                    },
+                    "phieu3_id": (
+                        phieu3.pk
+                        if phieu3
+                        else None
+                    ),
+                    "diem_chinh_thuc": (
+                        str(bai.diem_chinh_thuc)
+                        if bai.diem_chinh_thuc is not None
+                        else None
+                    ),
+                }
+
+                with transaction.atomic():
+                    locked_bai = (
+                        ChamDiemBaiThi.objects
+                        .select_for_update()
+                        .get(pk=bai.pk)
+                    )
+
+                    locked_phieu1 = (
+                        PhieuCham.objects
+                        .select_for_update()
+                        .prefetch_related("chi_tiet")
+                        .get(pk=phieu1.pk)
+                    )
+                    locked_phieu2 = (
+                        PhieuCham.objects
+                        .select_for_update()
+                        .prefetch_related("chi_tiet")
+                        .get(pk=phieu2.pk)
+                    )
+
+                    _replace_phieu_scores(
+                        locked_phieu1,
+                        rows1,
+                        total1,
+                        request.POST.get(
+                            "ghi_chu_gk1",
+                            "",
+                        ),
+                    )
+                    _replace_phieu_scores(
+                        locked_phieu2,
+                        rows2,
+                        total2,
+                        request.POST.get(
+                            "ghi_chu_gk2",
+                            "",
+                        ),
+                    )
+
+                    cancelled_third_count = (
+                        _cancel_active_third_sheet(
+                            locked_bai,
+                            request,
+                            reason,
+                        )
+                    )
+
+                    # Kết quả đối chiếu trước đây không còn giá trị.
+                    DoiChieuChamDiem.objects.filter(
+                        bai_cham=locked_bai
+                    ).delete()
+
+                    locked_phieu1.refresh_from_db()
+                    locked_phieu2.refresh_from_db()
+
+                    locked_phieu1 = (
+                        PhieuCham.objects
+                        .prefetch_related("chi_tiet")
+                        .get(pk=locked_phieu1.pk)
+                    )
+                    locked_phieu2 = (
+                        PhieuCham.objects
+                        .prefetch_related("chi_tiet")
+                        .get(pk=locked_phieu2.pk)
+                    )
+
+                    result = _recalculate_bai_from_two_sheets(
+                        locked_bai,
+                        locked_phieu1,
+                        locked_phieu2,
+                    )
+
+                new_data = {
+                    "phieu1": {
+                        "id": phieu1.pk,
+                        "tong_diem": str(total1),
+                        "scores": {
+                            str(cau_so): str(diem)
+                            for cau_so, diem in rows1
+                        },
+                    },
+                    "phieu2": {
+                        "id": phieu2.pk,
+                        "tong_diem": str(total2),
+                        "scores": {
+                            str(cau_so): str(diem)
+                            for cau_so, diem in rows2
+                        },
+                    },
+                    "cancelled_phieu3_count": cancelled_third_count,
+                    "result_action": result.action,
+                    "result_note": result.note,
+                    "diem_chinh_thuc": (
+                        str(total2)
+                        if not result.need_processing
+                        else None
+                    ),
+                    "ly_do_sua": reason,
+                }
+
+                try:
+                    from .services import log_action
+
+                    log_action(
+                        request,
+                        "edit_two_score_sheets",
+                        bai.phien_thi,
+                        "cham_diem_bai_thi",
+                        bai.pk,
+                        (
+                            "Sửa phiếu GK1 và GK2; "
+                            f"hủy {cancelled_third_count} phiếu lần 3."
+                        ),
+                        old_data=old_data,
+                        new_data=new_data,
+                    )
+                except Exception:
+                    pass
+
+                if result.need_processing:
+                    messages.warning(
+                        request,
+                        (
+                            "Đã sửa hai phiếu và hủy phiếu lần 3. "
+                            "Hai phiếu mới vẫn còn lệch nên bài được "
+                            "chuyển về trạng thái cần xử lý lại."
+                        ),
+                    )
+                else:
+                    messages.success(
+                        request,
+                        (
+                            "Đã sửa hai phiếu, hủy phiếu lần 3 và "
+                            "tính lại điểm chính thức theo phiếu GK2."
+                        ),
+                    )
+
+                return redirect(
+                    f"{reverse('bang_diem_lop')}"
+                    f"?phien_thi={bai.phien_thi_id}"
+                )
+
+            except Exception as exc:
+                messages.error(request, str(exc))
+
+    # Đọc lại dữ liệu từ POST để không mất nội dung khi nhập sai.
+    score_rows_data = []
+
+    for cau_so in range(1, so_cau + 1):
+        if request.method == "POST":
+            gk1_value = request.POST.get(
+                f"gk1_diem_{cau_so}",
+                "",
+            )
+            gk2_value = request.POST.get(
+                f"gk2_diem_{cau_so}",
+                "",
+            )
+        else:
+            gk1_value = fmt_score(
+                scores1.get(cau_so)
+            )
+            gk2_value = fmt_score(
+                scores2.get(cau_so)
+            )
+
+        score_rows_data.append({
+            "cau_so": cau_so,
+            "gk1": gk1_value,
+            "gk2": gk2_value,
+        })
+
+    return render(
+        request,
+        "exam_token/sua_phieu_cham_hoc_vien.html",
+        {
+            "bai": bai,
+            "hoc_vien": hoc_vien,
+            "phieu1": phieu1,
+            "phieu2": phieu2,
+            "phieu3": phieu3,
+            "so_cau": so_cau,
+            "score_rows": score_rows_data,
+        },
+    )
+
+from django.views.decorators.http import require_POST
+
+EDIT_SCORE_SESSION_KEY = "cham_thi_edit_request"
+
+
+def get_edit_request(request):
+    data = request.session.get(EDIT_SCORE_SESSION_KEY)
+
+    if not isinstance(data, dict):
+        return None
+
+    try:
+        return {
+            "phien_thi_id": int(data["phien_thi_id"]),
+            "lan_cham": int(data["lan_cham"]),
+        }
+    except (KeyError, TypeError, ValueError):
+        request.session.pop(EDIT_SCORE_SESSION_KEY, None)
+        request.session.modified = True
+        return None
+
+
+def set_edit_request(request, phien_thi_id, lan_cham):
+    request.session[EDIT_SCORE_SESSION_KEY] = {
+        "phien_thi_id": int(phien_thi_id),
+        "lan_cham": int(lan_cham),
+    }
+    request.session.modified = True
+
+
+def clear_edit_request(request):
+    request.session.pop(EDIT_SCORE_SESSION_KEY, None)
+    request.session.modified = True
+
+
+@login_required
+@require_POST
+def bat_dau_sua_phieu_tong_hop(request):
+    """
+    Bật chế độ sửa chung cho một phiên thi và một lượt chấm.
+
+    Không chọn học viên trước.
+    Cán bộ sang trang chấm thi rồi quét lại QR của bài cần sửa.
+    """
+    if not in_groups(
+        request.user,
+        ["giam_khao", "admin", "quan_ly_thi"],
+    ):
+        return HttpResponseForbidden("Bạn không có quyền sửa điểm.")
+
+    try:
+        phien_thi_id = int(request.POST.get("phien_thi_id"))
+        lan_cham = int(request.POST.get("lan_cham"))
+    except (TypeError, ValueError):
+        messages.error(
+            request,
+            "Thông tin phiên thi hoặc lượt chấm không hợp lệ.",
+        )
+        return redirect("cham_diem_tong_hop_man_hinh")
+
+    if lan_cham not in (1, 2):
+        messages.error(
+            request,
+            "Chỉ được sửa phiếu chấm lần 1 hoặc lần 2.",
+        )
+        return redirect(
+            "cham_diem_tong_hop_can_bo",
+            lan_cham=lan_cham,
+            phien_thi_id=phien_thi_id,
+        )
+
+    phien_thi = get_object_or_404(
+        PhienThi.objects.select_related("lop", "mon"),
+        pk=phien_thi_id,
+    )
+
+    clear_current_scoring_config(request)
+    set_edit_request(request, phien_thi.pk, lan_cham)
+
+    messages.info(
+        request,
+        (
+            f"Đã bật chế độ sửa điểm lượt {lan_cham} cho "
+            f"{phien_thi.lop.ten_lop} - {phien_thi.mon.ten_mon}. "
+            "Vui lòng quét lại QR bài cần sửa."
+        ),
+    )
+
+    return redirect("cham_thi")
+
+def restore_own_active_scoring_config(request, scanned_phien_thi):
+    """
+    Khôi phục ca chấm đang hoạt động của chính tài khoản hiện tại
+    khi cán bộ reload trang hoặc session bị mất cấu hình.
+    """
+    if not request.user or not request.user.is_authenticated:
+        return None
+
+    config = (
+        CauHinhChamThi.objects
+        .select_related(
+            "phien_thi",
+            "phien_thi__lop",
+            "phien_thi__mon",
+            "created_by",
+        )
+        .filter(
+            phien_thi=scanned_phien_thi,
+            created_by=request.user,
+            is_active=True,
+            is_locked=False,
+        )
+        .order_by("-created_at", "-id")
+        .first()
+    )
+
+    if config:
+        set_current_scoring_config(request, config)
+
+    return config
+
+

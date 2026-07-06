@@ -1573,15 +1573,21 @@ def cham_diem_truong_hoi_dong(request):
 
 @login_required
 def bang_diem_lop(request):
-    if not require_groups(request, "giam_khao", "truong_hoi_dong", "admin", "quan_ly_thi"):
+    if not require_groups(
+        request,
+        "giam_khao",
+        "truong_hoi_dong",
+        "admin",
+        "quan_ly_thi",
+    ):
         return permission_denied_page(request)
 
-    phien_thi_id = request.GET.get('phien_thi') or ''
+    phien_thi_id = request.GET.get("phien_thi") or ""
 
     phien_this = (
         PhienThi.objects
-        .select_related('lop', 'mon')
-        .order_by('-ngay_thi', '-id')
+        .select_related("lop", "mon")
+        .order_by("-ngay_thi", "-id")
     )
 
     selected_phien_thi = None
@@ -1592,67 +1598,129 @@ def bang_diem_lop(request):
         try:
             selected_phien_thi = phien_this.get(pk=phien_thi_id)
         except PhienThi.DoesNotExist:
-            messages.error(request, 'Không tìm thấy phiên thi.')
-            return redirect('bang_diem_lop')
+            messages.error(request, "Không tìm thấy phiên thi.")
+            return redirect("bang_diem_lop")
 
         bai_chams = (
             ChamDiemBaiThi.objects
             .filter(phien_thi=selected_phien_thi)
             .select_related(
-                'gan_token',
-                'gan_token__hoc_vien',
-                'phien_thi',
-                'phien_thi__lop',
-                'phien_thi__mon',
+                "gan_token",
+                "gan_token__hoc_vien",
+                "phien_thi",
+                "phien_thi__lop",
+                "phien_thi__mon",
             )
             .prefetch_related(
                 Prefetch(
-                    'phieu_cham',
-                    queryset=PhieuCham.objects.select_related('nguoi_cham').prefetch_related('chi_tiet').order_by('lan_cham', 'id')
+                    "phieu_cham",
+                    queryset=(
+                        PhieuCham.objects
+                        .select_related("nguoi_cham")
+                        .prefetch_related("chi_tiet")
+                        .order_by("lan_cham", "id")
+                    ),
                 )
             )
-            .order_by('gan_token__hoc_vien__so_bao_danh', 'gan_token__hoc_vien__ho_ten')
+            .order_by(
+                "gan_token__hoc_vien__so_bao_danh",
+                "gan_token__hoc_vien__ho_ten",
+            )
         )
 
         for bai in bai_chams:
-            hoc_vien = getattr(bai.gan_token, 'hoc_vien', None)
-            official_phieu = None
-
-            # Ưu tiên phiếu thống nhất lần 3 nếu có, nếu không lấy phiếu GK2, cuối cùng GK1.
+            hoc_vien = getattr(bai.gan_token, "hoc_vien", None)
             phieus = list(bai.phieu_cham.all())
-            for lan in [3, 2, 1]:
-                found = [p for p in phieus if p.lan_cham == lan and p.trang_thai != 'huy']
-                if found:
-                    official_phieu = found[-1]
-                    break
 
-            cau_scores = defaultdict(lambda: '')
+            phieu1 = next(
+                (
+                    p for p in reversed(phieus)
+                    if p.lan_cham == 1 and p.trang_thai == "da_nop"
+                ),
+                None,
+            )
+            phieu2 = next(
+                (
+                    p for p in reversed(phieus)
+                    if p.lan_cham == 2 and p.trang_thai == "da_nop"
+                ),
+                None,
+            )
+            phieu3 = next(
+                (
+                    p for p in reversed(phieus)
+                    if p.lan_cham == 3 and p.trang_thai == "da_nop"
+                ),
+                None,
+            )
+
+            official_phieu = phieu3 or phieu2 or phieu1
+
+            cau_scores = defaultdict(lambda: "")
             if official_phieu:
-                for ct in official_phieu.chi_tiet.all():
-                    cau_scores[int(ct.cau_so)] = ct.diem
-                    max_cau = max(max_cau, int(ct.cau_so))
+                for chi_tiet in official_phieu.chi_tiet.all():
+                    cau_so = int(chi_tiet.cau_so)
+                    cau_scores[cau_so] = chi_tiet.diem
+                    max_cau = max(max_cau, cau_so)
 
             rows.append({
-                'hoc_vien': hoc_vien,
-                'sbd': getattr(hoc_vien, 'sbd', '') or getattr(hoc_vien, 'so_bao_danh', '') or '',
-                'ho_ten': getattr(hoc_vien, 'ho_ten', '') or getattr(hoc_vien, 'full_name', '') or '',
-                'ngay_sinh': getattr(hoc_vien, 'ngay_sinh', None),
-                'cau_scores': cau_scores,
-                'diem_tong': bai.diem_chinh_thuc if bai.diem_chinh_thuc is not None else (official_phieu.tong_diem if official_phieu else ''),
-                'nguoi_cham': _user_display(official_phieu.nguoi_cham) if official_phieu else '',
-                'lan_cham': official_phieu.lan_cham if official_phieu else '',
-                'ghi_chu': getattr(official_phieu, 'ghi_chu', '') if official_phieu else getattr(bai, 'ghi_chu', ''),
-                'trang_thai': bai.trang_thai,
+                "bai_id": bai.pk,
+                "hoc_vien": hoc_vien,
+                "sbd": (
+                    getattr(hoc_vien, "sbd", "")
+                    or getattr(hoc_vien, "so_bao_danh", "")
+                    or ""
+                ),
+                "ho_ten": (
+                    getattr(hoc_vien, "ho_ten", "")
+                    or getattr(hoc_vien, "full_name", "")
+                    or ""
+                ),
+                "ngay_sinh": getattr(hoc_vien, "ngay_sinh", None),
+                "cau_scores": cau_scores,
+                "diem_tong": (
+                    bai.diem_chinh_thuc
+                    if bai.diem_chinh_thuc is not None
+                    else (
+                        official_phieu.tong_diem
+                        if official_phieu
+                        else ""
+                    )
+                ),
+                "nguoi_cham": (
+                    _user_display(official_phieu.nguoi_cham)
+                    if official_phieu
+                    else ""
+                ),
+                "lan_cham": (
+                    official_phieu.lan_cham
+                    if official_phieu
+                    else ""
+                ),
+                "ghi_chu": (
+                    getattr(official_phieu, "ghi_chu", "")
+                    if official_phieu
+                    else getattr(bai, "ghi_chu", "")
+                ),
+                "trang_thai": bai.trang_thai,
+                "has_phieu1": bool(phieu1),
+                "has_phieu2": bool(phieu2),
+                "has_phieu3": bool(phieu3),
+                "can_edit_scores": bool(phieu1 and phieu2),
             })
 
     cau_range = list(range(1, max_cau + 1))
 
-    return render(request, 'exam_token/bang_diem_lop.html', {
-        'phien_this': phien_this,
-        'selected_phien_thi': selected_phien_thi,
-        'rows': rows,
-        'cau_range': cau_range,
-    })
+    return render(
+        request,
+        "exam_token/bang_diem_lop.html",
+        {
+            "phien_this": phien_this,
+            "selected_phien_thi": selected_phien_thi,
+            "rows": rows,
+            "cau_range": cau_range,
+        },
+    )
 
 @login_required
 def bang_diem_lop_pdf(request):
@@ -1794,24 +1862,72 @@ def bang_diem_lop_pdf(request):
 
     rows = []
     gk1_name = ""
-    gk2_name = ""
+    gk2_name = ""    
 
     for bai in bai_chams:
         phieus = list(bai.phieu_cham.all())
 
-        phieu1 = next((p for p in phieus if p.lan_cham == 1 and p.trang_thai != "huy"), None)
-        phieu2 = next((p for p in phieus if p.lan_cham == 2 and p.trang_thai != "huy"), None)
-        phieu3 = next((p for p in phieus if p.lan_cham == 3 and p.trang_thai != "huy"), None)
+        # Lấy phiếu mới nhất chưa bị hủy.
+        phieu1 = next(
+            (
+                p
+                for p in reversed(phieus)
+                if int(p.lan_cham) == 1
+                and p.trang_thai != "huy"
+            ),
+            None,
+        )
+
+        phieu2 = next(
+            (
+                p
+                for p in reversed(phieus)
+                if int(p.lan_cham) == 2
+                and p.trang_thai != "huy"
+            ),
+            None,
+        )
+
+        phieu3 = next(
+            (
+                p
+                for p in reversed(phieus)
+                if int(p.lan_cham) == 3
+                and p.trang_thai != "huy"
+            ),
+            None,
+        )
 
         if phieu1 and not gk1_name:
-            gk1_name = user_display(phieu1.nguoi_cham)
+            gk1_name = (
+                str(
+                    phieu1.ten_can_bo_cham
+                    or ""
+                ).strip()
+                or user_display(
+                    phieu1.nguoi_cham
+                )
+            )
 
         if phieu2 and not gk2_name:
-            gk2_name = user_display(phieu2.nguoi_cham)
+            gk2_name = (
+                str(
+                    phieu2.ten_can_bo_cham
+                    or ""
+                ).strip()
+                or user_display(
+                    phieu2.nguoi_cham
+                )
+            )
 
-        official_phieu = phieu3 or phieu2 or phieu1
+        official_phieu = (
+            phieu3
+            or phieu2
+            or phieu1
+        )
 
         diem = bai.diem_chinh_thuc
+
         if diem is None and official_phieu:
             diem = official_phieu.tong_diem
 
@@ -1819,7 +1935,10 @@ def bang_diem_lop_pdf(request):
             "id": get_id(bai),
             "diem_so": clean_score(diem),
             "diem_chu": score_to_words(diem),
-            "ghi_chu": getattr(bai, "ghi_chu", "") or "",
+            "ghi_chu": (
+                getattr(bai, "ghi_chu", "")
+                or ""
+            ),
         })
 
     font, bold = _register_pdf_fonts()
@@ -1963,21 +2082,21 @@ def bang_diem_lop_pdf(request):
         y -= 9 * mm
         center("Họ tên, chữ ký của cán bộ chấm thi 1", 150 * mm, y, 10, True)
         y -= 9 * mm
-        draw_dotted_line(right_x1, y, right_x2)
+        # draw_dotted_line(right_x1, y - 5 *mm, right_x2)
         if gk1_name:
-            center(gk1_name, 150 * mm, y + 2 * mm, 9)
+            center(gk1_name, 150 * mm, y - 5 * mm, 9)
 
         y -= 10 * mm
         center("Họ tên, chữ ký của cán bộ chấm thi 2", 150 * mm, y, 10, True)
         y -= 9 * mm
-        draw_dotted_line(right_x1, y, right_x2)
+        # draw_dotted_line(right_x1, y, right_x2)
         if gk2_name:
-            center(gk2_name, 150 * mm, y + 2 * mm, 9)
+            center(gk2_name, 150 * mm, y - 5 * mm, 9)
 
         y -= 10 * mm
         center("Họ tên, chữ ký của Lãnh đạo Đơn vị chấm thi", 150 * mm, y, 10, True)
         y -= 9 * mm
-        draw_dotted_line(right_x1, y, right_x2)
+        # draw_dotted_line(right_x1, y, right_x2)
 
         left("Mẫu CT.03", margin_x + 1 * mm, 8 * mm, 7)
 

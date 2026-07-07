@@ -186,6 +186,7 @@
               <option value="2">2 câu</option>
               <option value="3">3 câu</option>
               <option value="4">4 câu</option>
+              <option value="5">5 câu</option>
             </select>
           {% endif %}
         </div>
@@ -246,8 +247,10 @@
           <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         {% elif config.so_cau == 3 %}
           <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {% else %}
+        {% elif config.so_cau == 4 %}
           <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
+        {% else %}
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-5">
         {% endif %}
           {% for row in score_rows %}
             <div class="rounded-xl border p-4">
@@ -316,8 +319,10 @@
             <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           {% elif config.so_cau == 3 %}
             <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-          {% else %}
+          {% elif config.so_cau == 4 %}
             <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-4">
+          {% else %}
+            <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-5">
           {% endif %}
             {% for row in phieu_gk1_rows %}
               <div

@@ -593,8 +593,8 @@ def create_scoring_config(request, gan):
             except (TypeError, ValueError):
                 so_cau = 2
 
-            if so_cau not in (2, 3, 4):
-                raise ValueError("Số câu hỏi chỉ được chọn 2, 3 hoặc 4.")
+            if so_cau not in (2, 3, 4, 5):
+                raise ValueError("Số câu hỏi chỉ được chọn 2, 3, 4 hoặc 5.")
 
         config = CauHinhChamThi.objects.create(
             phien_thi=phien_thi,
@@ -1741,7 +1741,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             stt_width,
             full_header_height,
             bold,
-            10,
+            12,
         )
 
         x += stt_width
@@ -1761,7 +1761,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             id_width,
             full_header_height,
             bold,
-            10,
+            12,
         )
 
         x += id_width
@@ -1781,7 +1781,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             question_group_width,
             first_header_height,
             bold,
-            10,
+            12,
         )
 
         for cau_so in range(1, so_cau + 1):
@@ -1799,7 +1799,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
                 question_width,
                 second_header_height,
                 font,
-                10,
+                12,
             )
 
             x += question_width
@@ -1819,7 +1819,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             total_width,
             full_header_height,
             bold,
-            10,
+            12,
         )
 
         x += total_width
@@ -1839,7 +1839,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             note_width,
             full_header_height,
             bold,
-            10,
+            12,
         )
 
         return bottom_y
@@ -1920,7 +1920,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             stt_width,
             row_height,
             font,
-            9,
+            12,
         )
 
         x += stt_width
@@ -1940,7 +1940,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             id_width,
             row_height,
             font,
-            8,
+            12,
         )
 
         x += id_width
@@ -1961,7 +1961,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
                 question_width,
                 row_height,
                 font,
-                9,
+                12,
             )
 
             x += question_width
@@ -1986,7 +1986,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             total_width,
             row_height,
             bold,
-            9,
+            12,
         )
 
         x += total_width
@@ -2006,7 +2006,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             note_width,
             row_height,
             font,
-            8,
+            12,
         )
 
         return row_bottom
@@ -2149,7 +2149,11 @@ def cham_diem_doi_chieu_phien(request, phien_thi_id):
         if result.need_processing and not bai.doi_chieu_done:
             all_done = False
         rows.append({"bai": bai, "token_id": getattr(bai.token, "id", ""), "phieu1": phieu1, "phieu2": phieu2, "scores1": s1, "scores2": s2, "diffs": result.question_diffs, "total_diff": result.total_diff, "max_diff": result.max_diff, "action": result.action, "action_label": ACTION_LABELS.get(result.action, result.action), "note": result.note, "doi_chieu_done": bai.doi_chieu_done, "diem_chinh_thuc": bai.diem_chinh_thuc})
-    return render(request, "exam_token/cham_diem_doi_chieu_phien.html", {"pt": pt, "rows": rows, "cau_range": range(1, so_cau + 1), "can_publish": all_done and bool(rows)})
+    return render(
+        request, 
+        "exam_token/cham_diem_doi_chieu_phien.html", 
+        {"pt": pt, "rows": rows, "cau_range": range(1, so_cau + 1), "can_publish": all_done and bool(rows)}
+        )
 
 
 @login_required

@@ -63,4 +63,6 @@ urlpatterns = [
     path("cham-diem/bang-diem-lop/excel/",views.bang_diem_lop_excel,name="bang_diem_lop_excel",),
     path("cham-diem/bang-diem-lop/sua/<int:bai_cham_id>/",cdw.sua_phieu_cham_hoc_vien,name="sua_phieu_cham_hoc_vien",),
     path("cham-thi/bat-dau-sua-tong-hop/",cdw.bat_dau_sua_phieu_tong_hop,name="bat_dau_sua_phieu_tong_hop",),
+    path("cham-diem/bang-diem-lop/log/<int:bai_cham_id>/",views.lich_su_phieu_cham_json,name="lich_su_phieu_cham_json",
+),
 ]

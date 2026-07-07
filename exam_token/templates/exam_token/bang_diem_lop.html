@@ -127,6 +127,13 @@
                   Chưa đủ 2 phiếu
                 </span>
               {% endif %}
+              <button
+                type="button"
+                class="js-open-score-log inline-flex rounded-xl bg-slate-700 px-4 py-2 text-xs font-black text-white hover:bg-slate-800"
+                data-log-url="{% url 'lich_su_phieu_cham_json' r.bai_id %}"
+              >
+                Log
+              </button>
             </td>
           </tr>
           {% empty %}
@@ -142,4 +149,361 @@
   </div>
   {% endif %}
 </div>
+
+<div
+  id="scoreLogModal"
+  class="fixed inset-0 z-50 hidden items-center justify-center bg-black p-4"
+  style="background-color: rgba(0, 0, 0, 0.6);"
+  aria-hidden="true"
+>
+  <div
+    class="flex max-h-[90vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="scoreLogTitle"
+  >
+    <div class="flex items-start justify-between border-b px-5 py-4">
+      <div>
+        <h2
+          id="scoreLogTitle"
+          class="text-xl font-black text-slate-900"
+        >
+          Lịch sử phiếu chấm
+        </h2>
+
+        <div
+          id="scoreLogStudent"
+          class="mt-1 text-sm text-slate-500"
+        ></div>
+      </div>
+
+      <button
+        type="button"
+        id="closeScoreLogModal"
+        class="rounded-xl bg-slate-100 px-4 py-2 font-black text-slate-700 hover:bg-slate-200"
+      >
+        Đóng
+      </button>
+    </div>
+
+    <div
+      id="scoreLogLoading"
+      class="p-10 text-center font-bold text-slate-500"
+    >
+      Đang tải lịch sử...
+    </div>
+
+    <div
+      id="scoreLogError"
+      class="hidden p-5"
+    >
+      <div class="rounded-xl bg-red-50 p-4 font-bold text-red-700"></div>
+    </div>
+
+    <div
+      id="scoreLogContent"
+      class="hidden overflow-auto"
+    >
+      <table class="min-w-full text-sm">
+        <thead
+          id="scoreLogHead"
+          class="sticky top-0 bg-slate-100 text-xs uppercase text-slate-600"
+        ></thead>
+
+        <tbody
+          id="scoreLogBody"
+          class="divide-y"
+        ></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const modal = document.getElementById("scoreLogModal");
+  const closeButton = document.getElementById(
+    "closeScoreLogModal"
+  );
+  const loading = document.getElementById(
+    "scoreLogLoading"
+  );
+  const errorBox = document.getElementById(
+    "scoreLogError"
+  );
+  const errorText = errorBox.querySelector("div");
+  const content = document.getElementById(
+    "scoreLogContent"
+  );
+  const studentInfo = document.getElementById(
+    "scoreLogStudent"
+  );
+  const tableHead = document.getElementById(
+    "scoreLogHead"
+  );
+  const tableBody = document.getElementById(
+    "scoreLogBody"
+  );
+
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+
+  function openModal() {
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("overflow-hidden");
+  }
+
+  function closeModal() {
+    modal.classList.add("hidden");
+    modal.classList.remove("flex");
+    modal.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("overflow-hidden");
+  }
+
+  function showLoading() {
+    loading.classList.remove("hidden");
+    errorBox.classList.add("hidden");
+    content.classList.add("hidden");
+  }
+
+  function showError(message) {
+    loading.classList.add("hidden");
+    content.classList.add("hidden");
+    errorText.textContent = message;
+    errorBox.classList.remove("hidden");
+  }
+
+  function statusBadge(row) {
+    let classes =
+      "bg-slate-100 text-slate-700";
+
+    if (row.trang_thai_code === "da_nop") {
+      classes = "bg-emerald-100 text-emerald-800";
+    } else if (
+      row.trang_thai_code === "huy"
+    ) {
+      classes = "bg-red-100 text-red-700";
+    } else if (
+      row.trang_thai_code === "dang_cham"
+    ) {
+      classes = "bg-amber-100 text-amber-800";
+    }
+
+    return `
+      <span class="inline-flex rounded-full px-3 py-1 text-xs font-black ${classes}">
+        ${escapeHtml(row.trang_thai)}
+      </span>
+    `;
+  }
+
+  function renderLog(data) {
+    const student = data.hoc_vien || {};
+    const exam = data.phien_thi || {};
+    const maxQuestions = Number(
+      data.max_so_cau || 0
+    );
+
+    studentInfo.textContent = [
+      student.ho_ten || "Không rõ họ tên",
+      student.ma_hoc_vien
+        ? `Mã HV: ${student.ma_hoc_vien}`
+        : "",
+      student.so_bao_danh
+        ? `SBD: ${student.so_bao_danh}`
+        : "",
+      exam.lop || "",
+      exam.mon || "",
+    ].filter(Boolean).join(" · ");
+
+    let headHtml = `
+      <tr>
+        <th class="whitespace-nowrap px-4 py-3 text-left">
+          Phiếu
+        </th>
+        <th class="whitespace-nowrap px-4 py-3 text-left">
+          Họ tên
+        </th>
+    `;
+
+    for (
+      let question = 1;
+      question <= maxQuestions;
+      question += 1
+    ) {
+      headHtml += `
+        <th class="whitespace-nowrap px-4 py-3 text-center">
+          Điểm câu ${question}
+        </th>
+      `;
+    }
+
+    headHtml += `
+        <th class="whitespace-nowrap px-4 py-3 text-center">
+          Điểm tổng
+        </th>
+        <th class="whitespace-nowrap px-4 py-3 text-left">
+          Cán bộ chấm
+        </th>
+        <th class="whitespace-nowrap px-4 py-3 text-left">
+          Ngày giờ chấm
+        </th>
+        <th class="whitespace-nowrap px-4 py-3 text-center">
+          Trạng thái
+        </th>
+      </tr>
+    `;
+
+    tableHead.innerHTML = headHtml;
+
+    if (!data.rows || data.rows.length === 0) {
+      tableBody.innerHTML = `
+        <tr>
+          <td
+            colspan="${maxQuestions + 6}"
+            class="px-4 py-10 text-center text-slate-500"
+          >
+            Chưa có lịch sử phiếu chấm.
+          </td>
+        </tr>
+      `;
+    } else {
+      tableBody.innerHTML = data.rows.map(function (row) {
+        let questionCells = "";
+
+        for (
+          let question = 1;
+          question <= maxQuestions;
+          question += 1
+        ) {
+          const score =
+            row.diem_cau?.[String(question)] ?? "";
+
+          questionCells += `
+            <td class="whitespace-nowrap px-4 py-3 text-center font-bold">
+              ${escapeHtml(score || "-")}
+            </td>
+          `;
+        }
+
+        return `
+          <tr class="${
+            row.trang_thai_code === "huy"
+              ? "bg-red-50/60"
+              : "hover:bg-slate-50"
+          }">
+            <td class="whitespace-nowrap px-4 py-3">
+              <div class="font-black text-slate-900">
+                ${escapeHtml(row.ten_phieu)}
+              </div>
+              <div class="text-xs text-slate-500">
+                ID #${escapeHtml(row.id)}
+              </div>
+            </td>
+
+            <td class="whitespace-nowrap px-4 py-3 font-bold">
+              ${escapeHtml(row.ho_ten || "-")}
+            </td>
+
+            ${questionCells}
+
+            <td class="whitespace-nowrap px-4 py-3 text-center text-base font-black text-blue-800">
+              ${escapeHtml(row.tong_diem)}
+            </td>
+
+            <td class="whitespace-nowrap px-4 py-3">
+              ${escapeHtml(row.can_bo_cham || "-")}
+            </td>
+
+            <td class="whitespace-nowrap px-4 py-3">
+              ${escapeHtml(row.ngay_gio_cham || "-")}
+            </td>
+
+            <td class="whitespace-nowrap px-4 py-3 text-center">
+              ${statusBadge(row)}
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    loading.classList.add("hidden");
+    errorBox.classList.add("hidden");
+    content.classList.remove("hidden");
+  }
+
+  document
+    .querySelectorAll(".js-open-score-log")
+    .forEach(function (button) {
+      button.addEventListener(
+        "click",
+        async function () {
+          const url = button.dataset.logUrl;
+
+          openModal();
+          showLoading();
+
+          tableHead.innerHTML = "";
+          tableBody.innerHTML = "";
+          studentInfo.textContent = "";
+
+          try {
+            const response = await fetch(url, {
+              method: "GET",
+              headers: {
+                "X-Requested-With": "XMLHttpRequest",
+              },
+              credentials: "same-origin",
+            });
+
+            const data = await response.json();
+
+            if (!response.ok || !data.ok) {
+              throw new Error(
+                data.message ||
+                "Không thể tải lịch sử phiếu chấm."
+              );
+            }
+
+            renderLog(data);
+          } catch (error) {
+            showError(
+              error.message ||
+              "Không thể tải lịch sử phiếu chấm."
+            );
+          }
+        }
+      );
+    });
+
+  closeButton.addEventListener(
+    "click",
+    closeModal
+  );
+
+  modal.addEventListener("click", function (event) {
+    if (event.target === modal) {
+      closeModal();
+    }
+  });
+
+  document.addEventListener(
+    "keydown",
+    function (event) {
+      if (
+        event.key === "Escape" &&
+        !modal.classList.contains("hidden")
+      ) {
+        closeModal();
+      }
+    }
+  );
+});
+</script>
 {% endblock %}

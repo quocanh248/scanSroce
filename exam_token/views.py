@@ -28,6 +28,7 @@ from .models import ChamDiemBaiThi, PhieuCham, PhieuChamChiTiet, DoiChieuChamDie
 import re
 import unicodedata
 from .scoring_utils import parse_smart_score
+from django.http import JsonResponse
 from .constants import (
     ASSIGN_CANCELED,
     EXAM_MINUTE_CHOICES,
@@ -764,7 +765,7 @@ def bien_ban_thi_pdf(request, pk):
             x += w * mm
 
     def draw_table_rows(page_rows, start_index):
-        c.setFont(font, 11)
+        c.setFont(font, 15)
 
         for idx, r in enumerate(page_rows):
             yrow = table_y - (idx + 2) * row_h
@@ -1995,15 +1996,15 @@ def bang_diem_lop_pdf(request):
 
         left("Môn:", margin_x + 2 * mm, y_info, 11, True)
         draw_dotted_line(margin_x + 15 * mm, y_info - 1 * mm, margin_x + 95 * mm, y_info - 1 * mm)
-        left(fit_text(pt.mon.ten_mon if pt.mon else "", 78 * mm, 10), margin_x + 17 * mm, y_info, 10)
+        left(fit_text(pt.mon.ten_mon if pt.mon else "", 78 * mm, 12), margin_x + 17 * mm, y_info, 12)
 
         left("Lớp:", margin_x + 99 * mm, y_info, 11, True)
         draw_dotted_line(margin_x + 110 * mm, y_info - 1 * mm, margin_x + 160 * mm, y_info - 1 * mm)
-        left(fit_text(pt.lop.ten_lop if pt.lop else "", 48 * mm, 10), margin_x + 112 * mm, y_info, 10)
+        left(fit_text(pt.lop.ten_lop if pt.lop else "", 48 * mm, 12), margin_x + 112 * mm, y_info, 12)
 
-        left("Túi:", margin_x + 163 * mm, y_info, 11, True)
-        draw_dotted_line(margin_x + 173 * mm, y_info - 1 * mm, width - 10 * mm, y_info - 1 * mm)
-        left(str(tui_bai or ""), margin_x + 174 * mm, y_info, 10)
+        left("Túi:", margin_x + 160 * mm, y_info, 11, True)
+        draw_dotted_line(margin_x + 168 * mm, y_info - 1 * mm, width - 14 * mm, y_info - 1 * mm)
+        left(str(tui_bai or ""), margin_x + 174 * mm, y_info, 12)
 
         if total_pages > 1:
             center(f"Trang {page_no}/{total_pages}", width - 22 * mm, 8 * mm, 8)
@@ -2031,13 +2032,13 @@ def bang_diem_lop_pdf(request):
         c.rect(x + col_w[0] + col_w[1] + col_w[2], y - header_h, col_w[3], h2)
         c.rect(x + col_w[0] + col_w[1] + col_w[2] + col_w[3], y - header_h, col_w[4], header_h)
 
-        center("STT", x + col_w[0] / 2, y - 11 * mm, 10, True)
-        center("ID", x + col_w[0] + col_w[1] / 2, y - 7 * mm, 10, True)
-        center("Bài thi", x + col_w[0] + col_w[1] / 2, y - 13 * mm, 10, True)
-        center("Điểm bài thi", x + col_w[0] + col_w[1] + (col_w[2] + col_w[3]) / 2, y - 7 * mm, 10, True)
-        center("Bằng số", x + col_w[0] + col_w[1] + col_w[2] / 2, y - 15 * mm, 9, True)
-        center("Bằng chữ", x + col_w[0] + col_w[1] + col_w[2] + col_w[3] / 2, y - 15 * mm, 9, True)
-        center("Ghi chú", x + col_w[0] + col_w[1] + col_w[2] + col_w[3] + col_w[4] / 2, y - 11 * mm, 10, True)
+        center("STT", x + col_w[0] / 2, y - 11 * mm, 12, True)
+        center("ID", x + col_w[0] + col_w[1] / 2, y - 7 * mm, 12, True)
+        center("Bài thi", x + col_w[0] + col_w[1] / 2, y - 13 * mm, 12, True)
+        center("Điểm bài thi", x + col_w[0] + col_w[1] + (col_w[2] + col_w[3]) / 2, y - 7 * mm, 12, True)
+        center("Bằng số", x + col_w[0] + col_w[1] + col_w[2] / 2, y - 15 * mm, 12, True)
+        center("Bằng chữ", x + col_w[0] + col_w[1] + col_w[2] + col_w[3] / 2, y - 15 * mm, 12, True)
+        center("Ghi chú", x + col_w[0] + col_w[1] + col_w[2] + col_w[3] + col_w[4] / 2, y - 11 * mm, 12, True)
 
         current_y = y - header_h
 
@@ -2052,13 +2053,13 @@ def bang_diem_lop_pdf(request):
             stt = start_stt + i
             row = data_rows[i] if i < len(data_rows) else None
 
-            center(str(stt), x + col_w[0] / 2, row_y + 2.2 * mm, 9)
+            center(str(stt), x + col_w[0] / 2, row_y + 2.2 * mm, 12)
 
             if row:
-                center(fit_text(row.get("id", ""), col_w[1] - 2 * mm, 8), x + col_w[0] + col_w[1] / 2, row_y + 2.2 * mm, 8)
-                center(fit_text(row.get("diem_so", ""), col_w[2] - 2 * mm, 9), x + col_w[0] + col_w[1] + col_w[2] / 2, row_y + 2.2 * mm, 9)
-                left(fit_text(row.get("diem_chu", ""), col_w[3] - 2 * mm, 8), x + col_w[0] + col_w[1] + col_w[2] + 1 * mm, row_y + 2.2 * mm, 8)
-                left(fit_text(row.get("ghi_chu", ""), col_w[4] - 2 * mm, 8), x + col_w[0] + col_w[1] + col_w[2] + col_w[3] + 1 * mm, row_y + 2.2 * mm, 8)
+                center(fit_text(row.get("id", ""), col_w[1] - 2 * mm, 12), x + col_w[0] + col_w[1] / 2, row_y + 2.2 * mm, 12)
+                center(fit_text(row.get("diem_so", ""), col_w[2] - 2 * mm, 12), x + col_w[0] + col_w[1] + col_w[2] / 2, row_y + 2.2 * mm, 12)
+                left(fit_text(row.get("diem_chu", ""), col_w[3] - 2 * mm, 9), x + col_w[0] + col_w[1] + col_w[2] + 1 * mm, row_y + 2.2 * mm, 9)
+                left(fit_text(row.get("ghi_chu", ""), col_w[4] - 2 * mm, 12), x + col_w[0] + col_w[1] + col_w[2] + col_w[3] + 1 * mm, row_y + 2.2 * mm, 12)
 
         return x + total_w, y - header_h - max_rows * row_h
 
@@ -2463,3 +2464,213 @@ def bang_diem_lop_excel(request):
 
     return response
 
+@login_required
+def lich_su_phieu_cham_json(request, bai_cham_id):
+    if not require_groups(
+        request,
+        "giam_khao",
+        "truong_hoi_dong",
+        "admin",
+        "quan_ly_thi",
+    ):
+        return JsonResponse(
+            {
+                "ok": False,
+                "message": "Bạn không có quyền xem lịch sử phiếu chấm.",
+            },
+            status=403,
+        )
+
+    bai = get_object_or_404(
+        ChamDiemBaiThi.objects.select_related(
+            "gan_token",
+            "gan_token__hoc_vien",
+            "phien_thi",
+            "phien_thi__lop",
+            "phien_thi__mon",
+        ),
+        pk=bai_cham_id,
+    )
+
+    phieus = list(
+        PhieuCham.objects
+        .filter(bai_cham=bai)
+        .select_related(
+            "nguoi_cham",
+            "cau_hinh",
+        )
+        .prefetch_related("chi_tiet")
+    )
+
+    def get_phieu_datetime(phieu):
+        value = (
+            phieu.submitted_at
+            or phieu.created_at
+        )
+
+        if not value:
+            return timezone.now()
+
+        # Dữ liệu cũ có thể không chứa timezone.
+        if timezone.is_naive(value):
+            value = timezone.make_aware(
+                value,
+                timezone.get_current_timezone(),
+            )
+
+        return value
+
+    # Mới nhất đến cũ nhất.
+    phieus.sort(
+        key=get_phieu_datetime,
+        reverse=True,
+    )
+
+    hoc_vien = getattr(
+        bai.gan_token,
+        "hoc_vien",
+        None,
+    )
+
+    max_so_cau = max(
+        [
+            int(phieu.so_cau or 0)
+            for phieu in phieus
+        ]
+        or [0]
+    )
+
+    rows = []
+
+    for phieu in phieus:
+        diem_chi_tiet = {
+            int(chi_tiet.cau_so): str(
+                chi_tiet.diem
+            )
+            for chi_tiet in phieu.chi_tiet.all()
+        }
+
+        thoi_gian = (
+            phieu.submitted_at
+            or phieu.created_at
+        )
+
+        if thoi_gian:
+            if timezone.is_naive(thoi_gian):
+                thoi_gian = timezone.make_aware(
+                    thoi_gian,
+                    timezone.get_current_timezone(),
+                )
+
+            thoi_gian = timezone.localtime(
+                thoi_gian
+            ).strftime("%d/%m/%Y %H:%M:%S")
+        else:
+            thoi_gian = ""
+
+        ten_can_bo = (
+            str(
+                phieu.ten_can_bo_cham
+                or ""
+            ).strip()
+            or _user_display(
+                phieu.nguoi_cham
+            )
+        )
+
+        try:
+            ten_phieu = (
+                phieu.get_lan_cham_display()
+            )
+        except Exception:
+            ten_phieu = (
+                f"Phiếu chấm lần {phieu.lan_cham}"
+            )
+
+        try:
+            trang_thai_hien_thi = (
+                phieu.get_trang_thai_display()
+            )
+        except Exception:
+            trang_thai_hien_thi = (
+                phieu.trang_thai
+            )
+
+        rows.append({
+            "id": phieu.pk,
+            "lan_cham": int(phieu.lan_cham),
+            "ten_phieu": ten_phieu,
+            "ho_ten": (
+                getattr(
+                    hoc_vien,
+                    "ho_ten",
+                    "",
+                )
+                or ""
+            ),
+            "diem_cau": {
+                str(cau_so): diem_chi_tiet.get(
+                    cau_so,
+                    "",
+                )
+                for cau_so in range(
+                    1,
+                    max_so_cau + 1,
+                )
+            },
+            "tong_diem": (
+                str(phieu.tong_diem)
+                if phieu.tong_diem is not None
+                else ""
+            ),
+            "can_bo_cham": ten_can_bo,
+            "ngay_gio_cham": thoi_gian,
+            "trang_thai": trang_thai_hien_thi,
+            "trang_thai_code": (
+                phieu.trang_thai
+            ),
+            "ghi_chu": (
+                phieu.ghi_chu
+                or ""
+            ),
+        })
+
+    return JsonResponse({
+        "ok": True,
+        "hoc_vien": {
+            "ho_ten": (
+                getattr(
+                    hoc_vien,
+                    "ho_ten",
+                    "",
+                )
+                or ""
+            ),
+            "ma_hoc_vien": (
+                getattr(
+                    hoc_vien,
+                    "ma_hoc_vien",
+                    "",
+                )
+                or ""
+            ),
+            "so_bao_danh": (
+                getattr(
+                    hoc_vien,
+                    "so_bao_danh",
+                    "",
+                )
+                or ""
+            ),
+        },
+        "phien_thi": {
+            "lop": str(
+                bai.phien_thi.lop
+            ),
+            "mon": str(
+                bai.phien_thi.mon
+            ),
+        },
+        "max_so_cau": max_so_cau,
+        "rows": rows,
+    })

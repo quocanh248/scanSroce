@@ -5,26 +5,47 @@
 {% block content %}
 <div class="space-y-6">
   <div class="rounded-2xl bg-white p-6 shadow-soft">
-    <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-      <div>
+   <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <!-- <div>
         <h1 class="text-2xl font-black text-slate-900">Bảng điểm lớp</h1>
         <p class="mt-1 text-sm text-slate-500">
           Xem điểm chính thức theo từng phiên thi/lớp. Trang này hiển thị thông tin thí sinh sau khi chấm điểm phục vụ quản lý điểm.
         </p>
-      </div>
+      </div> -->
 
       <form method="get" class="flex flex-col gap-2 sm:flex-row sm:items-end">
         <label class="block text-sm font-bold text-slate-700">
           Chọn phiên thi / lớp
-          <select name="phien_thi" class="mt-1 min-w-[320px] rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
-            <option value="">-- Chọn phiên thi --</option>
-            {% for p in phien_this %}
-              <option value="{{ p.id }}" {% if selected_phien_thi and selected_phien_thi.id == p.id %}selected{% endif %}>
-                {{ p.ngay_thi|date:'d/m/Y' }} - {{ p.lop }} - {{ p.mon }} - {{ p.ten_ky_thi|default:'Phiên thi' }}
-              </option>
-            {% endfor %}
-          </select>
+          <input 
+            type="text" 
+            id="phienThiSearch" 
+            list="phien_thi_list" 
+            class="mt-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            style="min-width: 500px;"
+            placeholder="-- Gõ để tìm kiếm phiên thi --"
+            value="{% if selected_phien_thi %}{{ selected_phien_thi.ngay_thi|date:'d/m/Y' }} - {{ selected_phien_thi.lop }} - {{ selected_phien_thi.mon }} - {{ selected_phien_thi.ten_ky_thi|default:'Phiên thi' }}{% endif %}"
+          >
         </label>
+
+        <label class="block text-sm font-bold text-slate-700">
+          Mã phiên thi
+          <input 
+            type="text" 
+            id="phienThiIdInput" 
+            name="phien_thi" 
+            readonly
+            class="mt-1 w-[100px] rounded-xl border border-slate-200 bg-slate-100 px-4 py-3 text-sm font-mono font-bold text-center text-slate-600 outline-none"
+            placeholder="Chưa chọn"
+            value="{{ selected_phien_thi.id|default:'' }}"
+          >
+        </label>
+
+        <datalist id="phien_thi_list">
+          {% for p in phien_this %}
+            <option data-id="{{ p.id }}" value="{{ p.lop }} - {{ p.mon }}"></option>
+          {% endfor %}
+        </datalist>
+
         <button class="rounded-xl bg-blue-800 px-5 py-3 font-black text-white hover:bg-blue-900">
           Xem điểm
         </button>
@@ -70,9 +91,9 @@
       <table class="min-w-full text-sm">
         <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
           <tr>
-            <th class="sticky left-0 z-10 bg-slate-50 px-4 py-3">STT</th>
-            <th class="px-4 py-3">Họ tên</th>
+            <!-- <th class="sticky left-0 z-10 bg-slate-50 px-4 py-3">STT</th> -->
             <th class="px-4 py-3">SBD</th>
+            <th class="px-4 py-3">Họ tên</th>
             <th class="px-4 py-3">Ngày sinh</th>
             {% for cau in cau_range %}
               <th class="px-4 py-3 text-center">Điểm câu {{ cau }}</th>
@@ -80,16 +101,16 @@
             <th class="px-4 py-3 text-center">Điểm tổng</th>
             <th class="px-4 py-3">Ghi chú</th>
             <th class="px-4 py-3">Trạng thái</th>
-            <th class="px-3 py-2 text-left">Người chấm</th>
+            <!-- <th class="px-3 py-2 text-left">Người chấm</th> -->
             <th class="px-4 py-3 text-center">Thao tác</th>
           </tr>
         </thead>
         <tbody class="divide-y">
           {% for r in rows %}
           <tr class="hover:bg-slate-50">
-            <td class="sticky left-0 bg-white px-4 py-3 font-bold">{{ forloop.counter }}</td>
-            <td class="px-4 py-3 font-bold text-slate-900">{{ r.ho_ten|default:'-' }}</td>
+            <!-- <td class="sticky left-0 bg-white px-4 py-3 font-bold">{{ forloop.counter }}</td> -->
             <td class="px-4 py-3 font-mono">{{ r.sbd|default:'-' }}</td>
+            <td class="px-4 py-3 font-bold text-slate-900">{{ r.ho_ten|default:'-' }}</td>
             <td class="px-4 py-3">{{ r.ngay_sinh|date:'d/m/Y'|default:'-' }}</td>
             {% for cau in cau_range %}
               <td class="px-4 py-3 text-center font-bold">{{ r.cau_scores|get_item:cau|default:'-' }}</td>
@@ -99,19 +120,19 @@
             <td class="px-4 py-3">
               <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700">{{ r.trang_thai }}</span>
             </td>
-            <td class="px-3 py-2">
+            <!-- <td class="px-3 py-2">
               {{ r.nguoi_cham|default:"-" }}
               {% if r.lan_cham %}
                 <div class="text-xs text-slate-500">Phiếu lần {{ r.lan_cham }}</div>
               {% endif %}
-            </td>
+            </td> -->
             <td class="px-4 py-3 text-center">
               {% if r.can_edit_scores %}
                 <a
                   href="{% url 'sua_phieu_cham_hoc_vien' r.bai_id %}"
                   class="inline-flex rounded-xl bg-amber-600 px-4 py-2 text-xs font-black text-white hover:bg-amber-700"
                 >
-                  Sửa điểm
+                  Sửa
                 </a>
                 <!-- <div class="mt-2 text-xs text-slate-500">
                   Sửa phiếu 1 và phiếu 2
@@ -219,6 +240,31 @@
   </div>
 </div>
 <script>
+document.addEventListener("DOMContentLoaded", function () {
+  const searchInput = document.getElementById("phienThiSearch");
+  const idInput = document.getElementById("phienThiIdInput");
+  const dataList = document.getElementById("phien_thi_list");
+
+  searchInput.addEventListener("input", function () {
+    const inputValue = this.value;
+    const options = dataList.options;
+    let isMatched = false;
+
+    for (let i = 0; i < options.length; i++) {
+      if (options[i].value === inputValue) {
+        // Nếu tìm thấy tùy chọn khớp hoàn toàn, gán id vào ô input kế bên
+        idInput.value = options[i].getAttribute("data-id");
+        isMatched = true;
+        break;
+      }
+    }
+
+    // Nếu người dùng đang gõ dở hoặc xóa chữ, xóa trắng ô ID để tránh submit sai dữ liệu
+    if (!isMatched) {
+      idInput.value = "";
+    }
+  });
+});
 document.addEventListener("DOMContentLoaded", function () {
   const modal = document.getElementById("scoreLogModal");
   const closeButton = document.getElementById(
@@ -482,10 +528,7 @@ document.addEventListener("DOMContentLoaded", function () {
       );
     });
 
-  closeButton.addEventListener(
-    "click",
-    closeModal
-  );
+  closeButton.addEventListener("click",closeModal);
 
   modal.addEventListener("click", function (event) {
     if (event.target === modal) {
@@ -505,5 +548,6 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   );
 });
+
 </script>
 {% endblock %}

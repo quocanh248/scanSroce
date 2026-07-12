@@ -26,18 +26,13 @@ urlpatterns = [
     # Giữ URL cũ để bookmark không bị 404; hai view này chỉ redirect về cham_thi.
     path("cham-diem/gk1/", cdw.cham_diem_gk1, name="cham_diem_gk1"),
     path("cham-diem/gk2/", cdw.cham_diem_gk2, name="cham_diem_gk2"),
-
     path("cham-diem/", views.score_list, name="score_list"),
     path("cham-diem/bang-diem-lop/", views.bang_diem_lop, name="bang_diem_lop"),
     path("cham-diem/bang-diem-lop/pdf/", views.bang_diem_lop_pdf, name="bang_diem_lop_pdf"),
     path("cham-diem/doi-chieu/<int:pk>/", views.cham_diem_doi_chieu, name="cham_diem_doi_chieu"),
     path("cham-diem/thong-nhat/<int:pk>/", views.cham_diem_thong_nhat, name="cham_diem_thong_nhat"),
     path("cham-diem/tong-hop/", cdw.cham_diem_tong_hop_man_hinh, name="cham_diem_tong_hop_man_hinh"),
-    path(
-        "cham-diem/tong-hop/<int:lan_cham>/<int:phien_thi_id>/",
-        cdw.cham_diem_tong_hop_can_bo,
-        name="cham_diem_tong_hop_can_bo",
-    ),
+    path("cham-diem/tong-hop/<int:lan_cham>/<int:phien_thi_id>/",cdw.cham_diem_tong_hop_can_bo,name="cham_diem_tong_hop_can_bo",),
     path(
         "cham-diem/phieu-cham-pdf/<int:lan_cham>/<int:phien_thi_id>/",
         cdw.phieu_cham_can_bo_pdf,

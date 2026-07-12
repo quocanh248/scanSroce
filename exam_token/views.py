@@ -1988,7 +1988,7 @@ def bang_diem_lop_pdf(request):
 
         center("CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM", 145 * mm, top_y, 12, True)
         center("Độc lập - Tự do - Hạnh phúc", 145 * mm, top_y - 7 * mm, 12, True)
-        c.line(112 * mm, top_y - 9.5 * mm, 178 * mm, top_y - 9.5 * mm)
+        c.line(120 * mm, top_y - 9.5 * mm, 170 * mm, top_y - 9.5 * mm)
 
         center("PHIẾU TỔNG HỢP ĐIỂM BÀI THI KẾT THÚC HỌC PHẦN", width / 2, top_y - 23 * mm, 14, True)
 
@@ -2078,9 +2078,9 @@ def bang_diem_lop_pdf(request):
         right_x2 = width - 16 * mm
         y = y_start
 
-        center("Ngày ........ tháng ........ năm .............", 150 * mm, y, 11)
+        center("Ngày ........ tháng ........ năm ........", 150 * mm, y, 11)
 
-        y -= 9 * mm
+        y -= 5 * mm
         center("Họ tên, chữ ký của cán bộ chấm thi 1", 150 * mm, y, 10, True)
         y -= 9 * mm
         # draw_dotted_line(right_x1, y - 5 *mm, right_x2)

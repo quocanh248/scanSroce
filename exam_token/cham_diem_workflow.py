@@ -878,14 +878,8 @@ def render_scoring_form(
     )
 
 
-def handle_scan(
-    request,
-    allow_switch=False,
-):
-    qr_text = request.POST.get(
-        "qr_link",
-        "",
-    ).strip()
+def handle_scan(request,allow_switch=False,):
+    qr_text = request.POST.get("qr_link","",).strip()
 
     gan = find_gan_token_by_qr(qr_text)
     phien_thi = gan.phien_thi
@@ -1348,7 +1342,6 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
     right_margin = 12 * mm
     table_width = page_width - left_margin - right_margin
 
-    rows_per_page = 23
     row_height = 7 * mm
 
     # Số câu lấy từ cấu hình phiên chấm.
@@ -1557,6 +1550,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             y,
             value_text,
         )
+
     ma_mon = ""
     if pt.mon:
         ma_mon = (
@@ -1564,8 +1558,8 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             or getattr(pt.mon, "ma_mon_hoc", "")
             or ""
         )
-    def draw_page_header():   
 
+    def draw_page_header():   
         top_y = page_height - 17 * mm
 
         # ============================================================
@@ -1618,9 +1612,9 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
 
         c.setLineWidth(0.6)
         c.line(
-            118 * mm,
+            121 * mm,
             top_y - 7.5 * mm,
-            170 * mm,
+            167 * mm,
             top_y - 7.5 * mm,
         )
 
@@ -1833,7 +1827,7 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
         )
 
         draw_centered(
-            "Nhận xét",
+            "Nhận xét",
             x,
             bottom_y,
             note_width,
@@ -2013,10 +2007,8 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
 
     def draw_last_page_signature():
         """
-        Chỉ vẽ trên trang cuối.
-        Cố định phần ký tên phía dưới trang.
+        Chỉ vẽ trên trang cuối cùng.
         """
-
         c.setFont(font, 11)
         c.drawString(
             left_margin,
@@ -2056,47 +2048,86 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
             )
 
     # ------------------------------------------------------------------
-    # Vẽ các trang
+    # TÍNH TOÁN KÍCH THƯỚC TRANG ĐỘNG
     # ------------------------------------------------------------------
+    
+    header_table_top = page_height - 65 * mm
+    no_header_table_top = page_height - 15 * mm
+    table_header_height = 15 * mm
 
-    total_pages = max(
-        1,
-        math.ceil(len(phieus) / rows_per_page),
-    )
+    def get_max_rows(is_page_1, with_sig):
+        # Chọn toạ độ bắt đầu của bảng tuỳ thuộc vào trang
+        t_top = header_table_top if is_page_1 else no_header_table_top
+        c_y = t_top - table_header_height
+        
+        # Nếu có chữ ký cần chừa 55mm từ dưới lên, nếu không chỉ chừa 15mm
+        bottom_limit = 55 * mm if with_sig else 15 * mm
+        return int((c_y - bottom_limit) / row_height)
+
+    # Số lượng dòng tối đa cho các kịch bản
+    max_p1_no_sig = get_max_rows(True, False)
+    max_p1_sig = get_max_rows(True, True)
+    max_pn_no_sig = get_max_rows(False, False)
+    max_pn_sig = get_max_rows(False, True)
+
+    total_phieus = len(phieus)
+    sim_remaining = total_phieus
+    total_pages = 0
+
+    # Lặp ảo trước để tính toán chính xác số trang sẽ tạo
+    while True:
+        total_pages += 1
+        is_p1 = (total_pages == 1)
+        
+        # Sức chứa ở trang hiện tại nếu đây là trang cuối (có chữ ký)
+        m_sig = max_p1_sig if is_p1 else max_pn_sig
+        
+        # Sức chứa nếu đây KHÔNG phải là trang cuối
+        m_no_sig = max_p1_no_sig if is_p1 else max_pn_no_sig
+
+        if sim_remaining <= m_sig:
+            break
+        else:
+            sim_remaining -= m_no_sig
+
+    # ------------------------------------------------------------------
+    # BẮT ĐẦU VẼ CÁC TRANG
+    # ------------------------------------------------------------------
+    current_index = 0
 
     for page_index in range(total_pages):
         if page_index > 0:
             c.showPage()
 
-        table_top = draw_page_header()
+        is_page_1 = (page_index == 0)
+        is_last_page = (page_index == total_pages - 1)
+
+        # Header thông tin chỉ hiển thị ở trang đầu
+        if is_page_1:
+            table_top = draw_page_header()
+        else:
+            table_top = no_header_table_top
+
         current_y = draw_table_header(table_top)
 
-        start_index = page_index * rows_per_page
-        page_phieus = phieus[
-            start_index:start_index + rows_per_page
-        ]
+        # Trang cuối vẽ ít dòng hơn để chừa chỗ ký
+        if is_last_page:
+            rows_to_draw = max_p1_sig if is_page_1 else max_pn_sig
+        else:
+            rows_to_draw = max_p1_no_sig if is_page_1 else max_pn_no_sig
 
-        # Luôn vẽ đủ 23 dòng giống biểu mẫu.
-        for slot in range(rows_per_page):
-            phieu = None
+        for slot in range(rows_to_draw):
+            phieu = phieus[current_index] if current_index < total_phieus else None
+            stt = current_index + 1
+            
+            current_y = draw_data_row(current_y, stt, phieu)
+            current_index += 1
 
-            if slot < len(page_phieus):
-                phieu = page_phieus[slot]
-
-            stt = start_index + slot + 1
-
-            current_y = draw_data_row(
-                current_y,
-                stt,
-                phieu,
-            )
-
-        is_last_page = page_index == total_pages - 1
-
+        # Chữ ký chỉ xuất hiện ở trang cuối cùng
         if is_last_page:
             draw_last_page_signature()
 
-        # Mã biểu mẫu
+        # Mã biểu mẫu (Footer)
         c.setFont(font, 8)
         c.drawString(
             left_margin,
@@ -2124,7 +2155,6 @@ def phieu_cham_can_bo_pdf(request, lan_cham, phien_thi_id):
         filename=filename,
         content_type="application/pdf",
     )
-
 
 @login_required
 def cham_diem_doi_chieu_phien(request, phien_thi_id):

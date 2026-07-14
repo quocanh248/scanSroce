@@ -207,8 +207,8 @@ def assign_qr_to_student(request, phien_thi, token_text, so_bao_danh):
     auto_collect_if_expired(request, pt)
     pt.refresh_from_db()
 
-    if pt.trang_thai in [SESSION_COLLECTED, SESSION_FINISHED, "da_thu", "hoan_thanh"]:
-        raise ValueError('Phiên thi đã thu/hoàn thành. Chỉ được hủy bài hoặc in biên bản.')
+    if pt.trang_thai in [SESSION_FINISHED, "hoan_thanh"]:
+        raise ValueError('Phiên thi đã hoàn thành. Chỉ được hủy bài hoặc in biên bản.')
 
     token_text = (token_text or '').strip()
     so_bao_danh = str(so_bao_danh or '').strip()
@@ -340,29 +340,96 @@ def finish_session(request, phien_thi):
     return pt
 
 
-def grouped_assignments(phien_thi):
-    rows = []
-    active = GanTokenBaiThi.objects.filter(phien_thi=phien_thi).exclude(trang_thai=ASSIGN_CANCELED).select_related('hoc_vien', 'token').order_by('hoc_vien__so_bao_danh', 'so_to')
-    by_student = {}
-    for a in active:
-        key = a.hoc_vien_id
-        if key not in by_student:
-            by_student[key] = {
-                'ma_hoc_vien': a.hoc_vien_id,
-                'sbd': a.hoc_vien.so_bao_danh,
-                'ho_ten': a.hoc_vien.ho_ten,
-                'ngay_sinh': a.hoc_vien.ngay_sinh,
-                'tokens': [],
-                'so_to_list': [],
-                'tong_so_to': 0,
-            }
-        by_student[key]['tokens'].append(a)
-        by_student[key]['so_to_list'].append(a.so_to)
-        by_student[key]['tong_so_to'] += 1
-    rows = list(by_student.values())
-    rows.sort(key=lambda x: (x['sbd'] or 0, x['ho_ten']))
-    return rows
+def grouped_assignments(phien_thi, sort_mode="sbd"):
+    """
+    Gom các tờ bài theo học viên.
 
+    sort_mode:
+        - "latest": học viên vừa được gán bài gần nhất lên đầu.
+        - "sbd": sắp xếp SBD từ nhỏ đến lớn.
+    """
+    active = (
+        GanTokenBaiThi.objects
+        .filter(phien_thi=phien_thi)
+        .exclude(trang_thai=ASSIGN_CANCELED)
+        .select_related("hoc_vien", "token")
+        .order_by("hoc_vien_id", "so_to")
+    )
+
+    by_student = {}
+
+    for assignment in active:
+        student_key = assignment.hoc_vien_id
+
+        if student_key not in by_student:
+            by_student[student_key] = {
+                "ma_hoc_vien": assignment.hoc_vien_id,
+                "sbd": assignment.hoc_vien.so_bao_danh,
+                "ho_ten": assignment.hoc_vien.ho_ten,
+                "ngay_sinh": assignment.hoc_vien.ngay_sinh,
+                "tokens": [],
+                "so_to_list": [],
+                "tong_so_to": 0,
+
+                # Dùng để sắp xếp học viên vừa được gán gần nhất.
+                "last_assigned_at": assignment.thoi_gian_gan,
+                "last_assignment_id": assignment.pk,
+            }
+
+        row = by_student[student_key]
+
+        row["tokens"].append(assignment)
+        row["so_to_list"].append(assignment.so_to)
+        row["tong_so_to"] += 1
+
+        # Một học viên có thể có nhiều tờ.
+        # Lấy thời gian gán mới nhất trong các tờ của học viên đó.
+        current_time = row["last_assigned_at"]
+        new_time = assignment.thoi_gian_gan
+
+        if (
+            current_time is None
+            or (
+                new_time is not None
+                and new_time > current_time
+            )
+            or (
+                new_time == current_time
+                and assignment.pk > row["last_assignment_id"]
+            )
+        ):
+            row["last_assigned_at"] = new_time
+            row["last_assignment_id"] = assignment.pk
+
+    rows = list(by_student.values())
+
+    if sort_mode == "latest":
+        # Bản ghi vừa gán gần nhất nằm đầu danh sách.
+        rows.sort(
+            key=lambda row: (
+                row["last_assigned_at"] is not None,
+                row["last_assigned_at"],
+                row["last_assignment_id"],
+            ),
+            reverse=True,
+        )
+
+    elif sort_mode == "sbd":
+        # SBD null được đưa xuống cuối.
+        rows.sort(
+            key=lambda row: (
+                row["sbd"] is None,
+                row["sbd"] if row["sbd"] is not None else 0,
+                row["ho_ten"] or "",
+            )
+        )
+
+    else:
+        raise ValueError(
+            f"Kiểu sắp xếp grouped_assignments không hợp lệ: {sort_mode}"
+        )
+
+    return rows
 
 def session_totals(phien_thi):
     active = GanTokenBaiThi.objects.filter(phien_thi=phien_thi).exclude(trang_thai=ASSIGN_CANCELED)

@@ -88,6 +88,11 @@
       {% block content %}{% endblock %}
     </div>
   </main>
+  {% include "exam_token/includes/confirm_modal.html" %}
+  <script
+    src="{% static 'exam_token/js/confirm_modal.js' %}"
+    defer
+  ></script>
 </body>
 </html>
 

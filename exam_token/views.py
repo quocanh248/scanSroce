@@ -86,6 +86,7 @@ ACTION_LABELS = {
     'create_user': 'Tạo user',
     'import_students': 'Import thí sinh',
     'score_update': 'Chấm điểm',
+    "update_proctor_2": "Cập nhật cán bộ coi thi 2",
 }
 
 def permission_denied_page(request):
@@ -407,7 +408,7 @@ def assign_scan(request, pk):
 
     is_finished = pt.trang_thai == SESSION_FINISHED or pt.trang_thai == "hoan_thanh" or pt.finished_at is not None
     is_collected = pt.trang_thai == SESSION_COLLECTED or pt.trang_thai == "da_thu" or pt.collected_at is not None
-
+   
     assign_lock_at = get_assign_lock_at(pt)
     assign_locked = is_new_assignment_locked(pt)
     assign_seconds_left = assign_grace_seconds_left(pt)
@@ -464,6 +465,67 @@ def assign_scan(request, pk):
                 )
                 messages.success(request, 'Đã sửa SBD.')
 
+            elif action == "update_proctor_2":
+                can_bo_coi_thi_2 = request.POST.get(
+                    "can_bo_coi_thi_2",
+                    "",
+                ).strip()
+
+                if not can_bo_coi_thi_2:
+                    raise ValueError(
+                        "Vui lòng nhập tên cán bộ coi thi 2."
+                    )
+
+                max_length = PhienThi._meta.get_field(
+                    "can_bo_coi_thi_2"
+                ).max_length
+
+                if len(can_bo_coi_thi_2) > max_length:
+                    raise ValueError(
+                        f"Tên cán bộ coi thi 2 không được vượt quá "
+                        f"{max_length} ký tự."
+                    )
+
+                with transaction.atomic():
+                    locked_pt = (
+                        PhienThi.objects
+                        .select_for_update()
+                        .get(pk=pt.pk)
+                    )
+
+                    old_name = locked_pt.can_bo_coi_thi_2 or ""
+
+                    locked_pt.can_bo_coi_thi_2 = can_bo_coi_thi_2
+                    locked_pt.save(
+                        update_fields=["can_bo_coi_thi_2"]
+                    )
+
+                    log_action(
+                        request,
+                        "update_proctor_2",
+                        locked_pt,
+                        "phien_thi",
+                        locked_pt.pk,
+                        "Bổ sung/cập nhật cán bộ coi thi 2.",
+                        old_data={
+                            "can_bo_coi_thi_2": old_name,
+                        },
+                        new_data={
+                            "can_bo_coi_thi_2": can_bo_coi_thi_2,
+                        },
+                    )
+
+                if old_name:
+                    messages.success(
+                        request,
+                        "Đã cập nhật tên cán bộ coi thi 2.",
+                    )
+                else:
+                    messages.success(
+                        request,
+                        "Đã bổ sung tên cán bộ coi thi 2.",
+                    )
+
             elif action == "finish_session":
                 if pt.trang_thai != "da_thu":
                     GanTokenBaiThi.objects.filter(
@@ -506,7 +568,22 @@ def assign_scan(request, pk):
 
         return redirect('assign_scan', pk=pt.pk)
 
-    grouped_rows = grouped_assignments(pt)
+    if is_collected or is_finished:
+        grouped_rows = grouped_assignments(
+            pt,
+            sort_mode="sbd",
+        )
+    else:
+        grouped_rows = grouped_assignments(
+            pt,
+            sort_mode="latest",
+        )
+
+    # Danh sách trong modal thu bài luôn sắp theo SBD tăng dần.
+    collect_rows = grouped_assignments(
+        pt,
+        sort_mode="sbd",
+    )
     totals = session_totals(pt)
 
     cancel_payload = [
@@ -539,7 +616,7 @@ def assign_scan(request, pk):
     return render(request, 'exam_token/assign_scan.html', {
         'pt': pt,
         'grouped_rows': grouped_rows,
-        'collect_rows': grouped_rows,
+        'collect_rows': collect_rows,
         'total_assigned_students': totals['total_students'],
         'total_active_sheets': totals['total_sheets'],
         'cancel_payload': cancel_payload,

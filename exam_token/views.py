@@ -1660,6 +1660,8 @@ def bang_diem_lop(request):
     ):
         return permission_denied_page(request)
 
+    from decimal import Decimal, ROUND_HALF_UP
+
     phien_thi_id = request.GET.get("phien_thi") or ""
 
     phien_this = (
@@ -1671,6 +1673,21 @@ def bang_diem_lop(request):
     selected_phien_thi = None
     rows = []
     max_cau = 2
+
+    def clean_score(score):
+        if score in [None, ""]:
+            return ""
+        try:
+            d = Decimal(str(score))
+            # Nhân với 2, làm tròn số nguyên (nửa lên), sau đó chia lại cho 2
+            d = (d * Decimal('2')).quantize(Decimal('1'), rounding=ROUND_HALF_UP) / Decimal('2')
+            
+            # Format để bỏ các số 0 thừa và dấu chấm thừa ở cuối (ví dụ 8.0 -> 8, 7.50 -> 7.5)
+            text = f"{d:.2f}"
+            text = text.rstrip("0").rstrip(".")
+            return text
+        except Exception:
+            return str(score)
 
     if phien_thi_id:
         try:
@@ -1741,6 +1758,16 @@ def bang_diem_lop(request):
                     cau_scores[cau_so] = chi_tiet.diem
                     max_cau = max(max_cau, cau_so)
 
+            diem_chua_lam_tron = (
+                bai.diem_chinh_thuc
+                if bai.diem_chinh_thuc is not None
+                else (
+                    official_phieu.tong_diem
+                    if official_phieu
+                    else None
+                )
+            )
+
             rows.append({
                 "bai_id": bai.pk,
                 "hoc_vien": hoc_vien,
@@ -1756,15 +1783,8 @@ def bang_diem_lop(request):
                 ),
                 "ngay_sinh": getattr(hoc_vien, "ngay_sinh", None),
                 "cau_scores": cau_scores,
-                "diem_tong": (
-                    bai.diem_chinh_thuc
-                    if bai.diem_chinh_thuc is not None
-                    else (
-                        official_phieu.tong_diem
-                        if official_phieu
-                        else ""
-                    )
-                ),
+                # Gọi hàm clean_score ở đây để làm tròn
+                "diem_tong": clean_score(diem_chua_lam_tron),
                 "nguoi_cham": (
                     _user_display(official_phieu.nguoi_cham)
                     if official_phieu
@@ -1799,14 +1819,13 @@ def bang_diem_lop(request):
             "cau_range": cau_range,
         },
     )
-
 @login_required
 def bang_diem_lop_pdf(request):
     if not require_groups(request, "giam_khao", "truong_hoi_dong", "admin", "quan_ly_thi"):
         return permission_denied_page(request)
 
     import io
-    from decimal import Decimal
+    from decimal import Decimal, ROUND_HALF_UP  # Thêm ROUND_HALF_UP ở đây
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -1868,7 +1887,12 @@ def bang_diem_lop_pdf(request):
         if score in [None, ""]:
             return ""
         try:
-            d = Decimal(str(score)).quantize(Decimal("0.01"))
+            d = Decimal(str(score))
+            # Nhân với 2, làm tròn số nguyên (nửa lên), sau đó chia lại cho 2
+            # Ví dụ: 7.25 * 2 = 14.5 -> làm tròn thành 15 -> 15 / 2 = 7.5
+            # Ví dụ: 7.75 * 2 = 15.5 -> làm tròn thành 16 -> 16 / 2 = 8.0
+            d = (d * Decimal('2')).quantize(Decimal('1'), rounding=ROUND_HALF_UP) / Decimal('2')
+            
             text = f"{d:.2f}"
             text = text.rstrip("0").rstrip(".")
             return text
@@ -1891,6 +1915,7 @@ def bang_diem_lop_pdf(request):
         return mapping.get(ch, ch)
 
     def score_to_words(score):
+        # clean_score lúc này đã trả về điểm sau khi được làm tròn
         text = clean_score(score)
         if not text:
             return ""
@@ -2111,7 +2136,7 @@ def bang_diem_lop_pdf(request):
 
         center("STT", x + col_w[0] / 2, y - 11 * mm, 12, True)
         center("ID", x + col_w[0] + col_w[1] / 2, y - 7 * mm, 12, True)
-        center("Bài thi", x + col_w[0] + col_w[1] / 2, y - 13 * mm, 12, True)
+        center("Bài thi", x + col_w[0] + col_w[1] / 2, y - 13 * mm, 12, True)
         center("Điểm bài thi", x + col_w[0] + col_w[1] + (col_w[2] + col_w[3]) / 2, y - 7 * mm, 12, True)
         center("Bằng số", x + col_w[0] + col_w[1] + col_w[2] / 2, y - 15 * mm, 12, True)
         center("Bằng chữ", x + col_w[0] + col_w[1] + col_w[2] + col_w[3] / 2, y - 15 * mm, 12, True)
@@ -2256,6 +2281,7 @@ def bang_diem_lop_excel(request):
         PatternFill,
         Side,
     )
+    from decimal import Decimal, ROUND_HALF_UP
 
     phien_thi_id = (
         request.GET.get("phien_thi")
@@ -2306,6 +2332,21 @@ def bang_diem_lop_excel(request):
             "id",
         )
     )
+
+    # Thêm hàm làm tròn điểm
+    def clean_score(score):
+        if score in [None, ""]:
+            return None
+        try:
+            d = Decimal(str(score))
+            # Nhân với 2, làm tròn số nguyên (nửa lên), sau đó chia lại cho 2
+            d = (d * Decimal('2')).quantize(Decimal('1'), rounding=ROUND_HALF_UP) / Decimal('2')
+            
+            # Giữ lại kiểu số (float) để Excel có thể hiểu là số và format dễ dàng
+            return float(d)
+        except Exception:
+            # Nếu không thể chuyển đổi thành số, trả về string gốc
+            return str(score)
 
     workbook = Workbook()
     worksheet = workbook.active
@@ -2401,13 +2442,8 @@ def bang_diem_lop_excel(request):
         else:
             diem_thi = None
 
-        excel_score = None
-
-        if diem_thi not in (None, ""):
-            try:
-                excel_score = float(diem_thi)
-            except (TypeError, ValueError):
-                excel_score = str(diem_thi)
+        # Sử dụng hàm clean_score để làm tròn điểm
+        excel_score = clean_score(diem_thi)
 
         worksheet.append([
             getattr(hoc_vien, "ma_hoc_vien", "") or "",
@@ -2436,10 +2472,11 @@ def bang_diem_lop_excel(request):
         ).number_format = "@"
 
         # Điểm thi hiển thị tối đa 2 số thập phân.
-        worksheet.cell(
-            row=row_number,
-            column=5,
-        ).number_format = "0.##"
+        if isinstance(excel_score, (int, float)):
+             worksheet.cell(
+                 row=row_number,
+                 column=5,
+             ).number_format = "0.##"
 
         # Ngày thi hiển thị dd/mm/yyyy.
         worksheet.cell(

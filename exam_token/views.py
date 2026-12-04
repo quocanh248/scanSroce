@@ -2241,7 +2241,7 @@ def bang_diem_lop_pdf(request):
     c.save()
     buffer.seek(0)
 
-    safe_name = str(pt.ma_phien_thi or f"phien_thi_{pt.pk}").replace("/", "_").replace("\\", "_").replace(" ", "_")
+    safe_name = str(pt.ma_phien_thi or f"phien_thi_{pt.pk}").replace("\r\n", "").replace("/", "_").replace("\\", "_").replace(" ", "_")
 
     return FileResponse(
         buffer,
